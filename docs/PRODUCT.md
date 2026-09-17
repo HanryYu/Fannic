@@ -16,7 +16,7 @@ Apple does not publish one temperature input or the full factory fan policy. Sys
 
 ## Settings
 
-A toolbar gear, menu-bar Settings item, and Command-comma open a native Settings window. General settings cover login launch and menu-bar content. Control settings cover default temporary duration, temperature units, monitoring interval, and service authorization/status. About exposes version, privacy, and the local hardware capability summary. Recovery safeguards are mandatory, not switches that can be disabled.
+A toolbar gear, menu-bar Settings item, and Command-comma open a native Settings window. General settings cover login launch, menu-bar content, temperature units, and monitoring interval. Control settings cover default temporary duration and service authorization/status. About exposes version, privacy, and the local hardware capability summary. Recovery safeguards are mandatory, not switches that can be disabled.
 
 ## Architecture and acceptance
 

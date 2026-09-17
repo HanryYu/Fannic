@@ -1,0 +1,32 @@
+Observed Release process, uncontrolled foreground sampling.
+Columns below: PID, CPU percent, RSS KiB, elapsed time, executable.
+78630  11.2 133808 01:18 /Applications/Fanline.app/Contents/MacOS/Fanline
+78630   1.0 132976 01:23 /Applications/Fanline.app/Contents/MacOS/Fanline
+78630   0.3 126304 01:28 /Applications/Fanline.app/Contents/MacOS/Fanline
+78630   0.0 126272 01:33 /Applications/Fanline.app/Contents/MacOS/Fanline
+
+Analysis of sampling Fanline (pid 78630) every 1 millisecond
+Process:         Fanline [78630]
+Path:            /Applications/Fanline.app/Contents/MacOS/Fanline
+Load Address:    0x104544000
+Identifier:      io.fanline.app
+Version:         0.1.0 (1)
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  launchd [1]
+Target Type:     live task
+
+Date/Time:       2026-09-17 17:02:47.596 +0800
+Launch Time:     2026-09-17 17:00:37.462 +0800
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         62.4M
+Physical footprint (peak):  81.9M
+Idle exit:                  untracked
+----
+
+The full local sample remains at work/fanline-sample.txt.
+Its stack includes NSStatusItem popUpStatusItemMenu and native menu tracking.
+Do not interpret these foreground samples as an idle benchmark.

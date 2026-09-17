@@ -5,7 +5,14 @@ MODE="${1:-run}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/Fanline.app"
 BUILD_CONFIGURATION="${FANLINE_CONFIGURATION:-release}"
-SIGN_IDENTITY="${FANLINE_SIGN_IDENTITY:-Apple Development: Hanry Yu (6XL77D74X8)}"
+SIGN_IDENTITY="${FANLINE_SIGN_IDENTITY:-}"
+if [[ -z "$SIGN_IDENTITY" ]]; then
+    SIGN_IDENTITY="$(security find-identity -v -p codesigning | awk -F '\"' '/Apple Development:|Developer ID Application:/ { print $2; exit }')"
+    if [[ -z "$SIGN_IDENTITY" ]]; then
+        echo 'No developer signing identity found. Set FANLINE_SIGN_IDENTITY, or use FANLINE_SIGN_IDENTITY=- for read-only development.' >&2
+        exit 1
+    fi
+fi
 
 case "$MODE" in run|--verify|--build|--logs|--telemetry|--debug|--preview) ;; *) echo "Usage: $0 [--build|--verify|--logs|--telemetry|--debug|--preview]" >&2; exit 2 ;; esac
 cd "$ROOT_DIR"

@@ -1,6 +1,6 @@
 # Fanline 硬件与 helper 边界
 
-本文记录 Fanline 当前实现的硬件事实、可行性边界和安全状态机。温度和风扇读数来自本机只读诊断；本文没有把任何读数称为 Apple 原厂风扇策略的输入，也没有执行风扇写入。
+本文记录 Fanline 当前实现的硬件事实、可行性边界和安全状态机。温度和风扇读数来自本机只读诊断，不代表 Apple 原厂风扇策略的输入。自动化开发验证没有主动发出风扇写入；应用安装后的正常用户操作则已有实机控制观察，详见验证记录。
 
 ## 已核实的本机事实
 
@@ -39,7 +39,7 @@ Intel 路径使用风扇模式 key/`FS! ` bitmask，并且逐风扇恢复。Appl
 3. watchdog 每秒最多推进一组风扇。每次用最新安全温度重新计算目标，然后用同一份目标为组内每只风扇各执行一次 mode/target 写入，再合并检查所有风扇读回；整组确认后才返回 `profile` 或 `override`。任一写入失败会在下一 tick 重试整组。
 4. override 的 `expiresAt` 从全部风扇成功确认的时刻开始计算。新 apply/override 在 preparing 或 pending restore 时被拒绝；`.cancel`、`.automatic`、断连、睡眠、超时都会停止自定义写入并执行 automatic + `Ftst=0`。
 
-本版本没有在真实机器上执行上述写入，故不能声称 M4/macOS 27 已实测可控。只有目标平台实际返回逐风扇 manual/target readback，UI 才能把 helper reply 视为控制成功；Ftst、模式或目标 key 不存在/被拒绝时应显示 unsupported。未来若扩大覆盖面，必须先做只读 capability probe 和可取消的 handoff 实测，不能用“写调用返回成功”冒充风扇已改变。
+应用安装后，在正常用户操作期间，已通过只读回查观察到本机两枚风扇均为 manual、目标均为5000 RPM、实际约4992/5007 RPM，且 helper marker 为 override。这是本机一个临时速度控制的实机证据，不能外推为所有 M4/系统版本均兼容。只有目标平台实际返回逐风扇 manual/target readback，UI 才能把 helper reply 视为控制成功；Ftst、模式或目标 key 不存在/被拒绝时应显示错误并恢复自动。未来若扩大覆盖面，必须先做 capability probe 和可取消的 handoff 实测，不能用“写调用返回成功”冒充风扇已改变。
 
 ## helper 失效恢复
 
@@ -59,6 +59,6 @@ IPC 只有 `FanServiceProtocol.request(Data, reply:)` 一个窄方法。helper �
 
 - Apple 没有公开原厂 fan policy 的温度源、阈值或曲线；Fanline 的 die maximum 只是安全控制输入。
 - AppleSMC user client、SMC key、HID product name 和 `Ftst` 行为是私有且随机型/系统版本变化的。当前 arm64 Ftst 流程是实验性边界，真实控制必须由用户主动授权并逐风扇读回确认。
-- 本机只完成读取验证；没有安装 LaunchDaemon、调用 SMAppService.register()、写 `Ftst`、写模式或写目标 RPM。应用本身已安装并启动，服务状态查询属于只读行为。任何“支持 M4 调速”的结论都需要独立的授权后实机测试记录。
+- 自动化验证没有注册服务或发出调速请求。应用安装后，已观察到服务获授权并运行、一次5000 RPM临时控制，以及其到期后两枚风扇恢复automatic且dirty/managed标记清除；曲线连续升温、睡眠、崩溃和故障恢复仍需受控实机测试。证据与边界见 [VALIDATION.md](VALIDATION.md)。
 
 相关系统接口：[SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice)、[NSXPCConnection code-signing requirement](https://developer.apple.com/documentation/foundation/nsxpcconnection/setcodesigningrequirement(_:))。

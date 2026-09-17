@@ -1,6 +1,6 @@
 import AppKit
 
-// Use the platform's fan symbol rather than a third-party icon asset.
+// Original curve artwork. No SF Symbol is extracted into the application icon.
 let output = CommandLine.arguments[1]
 try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
 for size in [16, 32, 64, 128, 256, 512, 1024] {
@@ -9,11 +9,25 @@ for size in [16, 32, 64, 128, 256, 512, 1024] {
     let bounds = NSRect(x: 0, y: 0, width: size, height: size)
     NSColor(calibratedRed: 0.07, green: 0.43, blue: 0.98, alpha: 1).setFill()
     NSBezierPath(roundedRect: bounds.insetBy(dx: Double(size) * 0.06, dy: Double(size) * 0.06), xRadius: Double(size) * 0.20, yRadius: Double(size) * 0.20).fill()
-    let config = NSImage.SymbolConfiguration(pointSize: Double(size) * 0.57, weight: .regular)
-        .applying(.init(paletteColors: [.white]))
-    let symbol = NSImage(systemSymbolName: "fan.fill", accessibilityDescription: "Fanline")!.withSymbolConfiguration(config)!
-    let side = Double(size) * 0.62
-    symbol.draw(in: NSRect(x: (Double(size) - side) / 2, y: (Double(size) - side) / 2, width: side, height: side))
+    let scale = Double(size)
+    let points = [(0.24, 0.30), (0.43, 0.36), (0.61, 0.52), (0.76, 0.74)]
+        .map { NSPoint(x: $0.0 * scale, y: $0.1 * scale) }
+    let area = NSBezierPath()
+    area.move(to: NSPoint(x: points[0].x, y: scale * 0.24))
+    for point in points { area.line(to: point) }
+    area.line(to: NSPoint(x: points.last!.x, y: scale * 0.24)); area.close()
+    NSColor.white.withAlphaComponent(0.16).setFill(); area.fill()
+    let curve = NSBezierPath()
+    curve.move(to: points[0])
+    for point in points.dropFirst() { curve.line(to: point) }
+    curve.lineWidth = scale * 0.037
+    curve.lineCapStyle = .round; curve.lineJoinStyle = .round
+    NSColor.white.setStroke(); curve.stroke()
+    NSColor.white.setFill()
+    for point in points {
+        let radius = scale * 0.041
+        NSBezierPath(ovalIn: NSRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)).fill()
+    }
     canvas.unlockFocus()
     let bitmap = NSBitmapImageRep(data: canvas.tiffRepresentation!)!
     let data = bitmap.representation(using: .png, properties: [:])!

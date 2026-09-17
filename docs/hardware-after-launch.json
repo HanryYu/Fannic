@@ -1,0 +1,29 @@
+{
+  "controlAvailability" : "readOnly",
+  "controlReason" : "Fanline hardware access is read-only; control requires the authorized helper.",
+  "fans" : [
+    {
+      "actualRPM" : 4991.6806640625,
+      "id" : 0,
+      "maxRPM" : 7826,
+      "minRPM" : 2317,
+      "mode" : "manual",
+      "name" : "Fan 1",
+      "targetRPM" : 5000
+    },
+    {
+      "actualRPM" : 5006.884765625,
+      "id" : 1,
+      "maxRPM" : 7826,
+      "minRPM" : 2317,
+      "mode" : "manual",
+      "name" : "Fan 2",
+      "targetRPM" : 5000
+    }
+  ],
+  "mode" : "manual",
+  "temperature" : 53.40071105957031,
+  "temperatureSource" : "built-in SoC die aggregate (maximum valid die reading)",
+  "thermalState" : "nominal",
+  "timestamp" : "2026-09-17T09:06:24Z"
+}

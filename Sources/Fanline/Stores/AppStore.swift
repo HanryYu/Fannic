@@ -8,6 +8,7 @@ import FanlineHardware
     var profiles: [FanProfile]
     var selectedProfileID: UUID
     var selectedPointID: UUID?
+    var settingsSection: SettingsSection = .general
     var preferences: Preferences { didSet { if persistPreferences { preferences.save() } } }
     var message: String?
     var error: String?
@@ -17,6 +18,11 @@ import FanlineHardware
     var overrideUntil: Date?
     var overrideRPM: Double?
     var isBusy = false
+    var isPreparingControl = false
+    var isRecoveringControl = false
+    private var submittedProfile: FanProfile?
+    private var submittedOverrideRPM: Double?
+    private var lastServiceMode = "unmanaged"
     var helperConnected = false
     var hardwareError: String?
     let serviceManager = ServiceManager()
@@ -56,7 +62,12 @@ import FanlineHardware
     var profile: FanProfile { profiles.first { $0.id == selectedProfileID } ?? profiles[0] }
     var selectedPoint: CurvePoint? { profile.points.first { $0.id == selectedPointID } }
     var draftDiffers: Bool { activeProfile?.id == profile.id && activeProfile != profile }
-    var canApply: Bool { helperConnected && snapshot?.controlAvailability == "available" && snapshot?.temperature != nil && !(snapshot?.fans.isEmpty ?? true) && !isBusy }
+    var canApply: Bool {
+        guard helperConnected, let snapshot, snapshot.controlAvailability == "available",
+              let temperature = snapshot.temperature, temperature > 0, temperature < 100,
+              ["nominal", "fair"].contains(snapshot.thermalState), !snapshot.fans.isEmpty else { return false }
+        return !isBusy && !isPreparingControl && !isRecoveringControl && ["automatic", "unmanaged", "profile", "override"].contains(lastServiceMode)
+    }
     var speedLimit: Double { max(6500, profile.points.map(\.rpm).max() ?? 0, snapshot?.fans.map(\.maxRPM).max() ?? 0) }
     var currentTemperature: String {
         guard let value = snapshot?.temperature else { return "—" }
@@ -149,7 +160,7 @@ import FanlineHardware
 
     func deleteProfile() {
         guard profiles.count > 1 else { return }
-        guard activeProfile?.id != selectedProfileID else { error = "Restore system automatic before deleting the running profile."; return }
+        guard activeProfile?.id != selectedProfileID, submittedProfile?.id != selectedProfileID else { error = "Restore system automatic before deleting the running profile."; return }
         profiles.removeAll { $0.id == selectedProfileID }
         select(profiles[0].id)
         persist()
@@ -194,7 +205,9 @@ import FanlineHardware
             Task { @MainActor in
                 guard let self else { return }
                 self.sleeping = true
-                _ = await self.restoreAutomatic(showError: false)
+                if self.activeProfile != nil || self.overrideRPM != nil || self.isPreparingControl || self.isRecoveringControl {
+                    _ = await self.restoreAutomatic(showError: false)
+                }
                 self.connection.invalidate()
             }
         }
@@ -205,6 +218,10 @@ import FanlineHardware
                 self.activeProfile = nil
                 self.overrideRPM = nil
                 self.overrideUntil = nil
+                self.isPreparingControl = false
+                self.isRecoveringControl = false
+                self.submittedProfile = nil
+                self.submittedOverrideRPM = nil
                 self.lastDisplayRefresh = .distantPast
                 await self.refreshTelemetry()
             }
@@ -224,7 +241,7 @@ import FanlineHardware
         if serviceManager.status == .enabled {
             do {
                 // Every active session renews its independent lease every two seconds.
-                let reply = try await connection.send(activeProfile != nil || overrideRPM != nil ? .heartbeat : .status)
+                let reply = try await connection.send(activeProfile != nil || overrideRPM != nil || isPreparingControl ? .heartbeat : .status)
                 helperConnected = true
                 consume(reply, updateSnapshot: updateDisplay)
                 if updateDisplay { lastDisplayRefresh = Date() }
@@ -237,6 +254,10 @@ import FanlineHardware
                 activeProfile = nil
                 overrideRPM = nil
                 overrideUntil = nil
+                isPreparingControl = false
+                isRecoveringControl = false
+                submittedProfile = nil
+                submittedOverrideRPM = nil
                 controlTitle = "Connection lost"
             }
         } else {
@@ -258,18 +279,33 @@ import FanlineHardware
         }
     }
 
-    private func consume(_ reply: ServiceReply, updateSnapshot: Bool = true) {
-        if updateSnapshot, let sample = reply.snapshot { snapshot = sample }
+    func consume(_ reply: ServiceReply, updateSnapshot: Bool = true) {
+        lastServiceMode = reply.mode
+        if reply.snapshot == nil { snapshot = nil }
+        else if updateSnapshot { snapshot = reply.snapshot }
+        isPreparingControl = reply.mode == "preparing"
+        isRecoveringControl = reply.mode == "recovering"
         switch reply.mode {
+        case "recovering":
+            controlTitle = "Restoring automatic…"
+            activeProfile = nil; overrideRPM = nil; overrideUntil = nil
+        case "preparing":
+            controlTitle = "Preparing control…"
+            activeProfile = nil; overrideRPM = nil; overrideUntil = nil
         case "automatic":
             controlTitle = "System Automatic"
             activeProfile = nil; overrideRPM = nil; overrideUntil = nil
         case "profile":
-            if activeProfile?.id != reply.activeProfileID { activeProfile = profiles.first { $0.id == reply.activeProfileID } }
+            if submittedProfile?.id == reply.activeProfileID, let submittedProfile {
+                activeProfile = submittedProfile
+            } else if activeProfile?.id != reply.activeProfileID {
+                activeProfile = profiles.first { $0.id == reply.activeProfileID }
+            }
             controlTitle = activeProfile?.name ?? "Curve active"
             overrideRPM = nil; overrideUntil = nil
         case "override":
             activeProfile = nil
+            overrideRPM = submittedOverrideRPM ?? overrideRPM
             overrideUntil = reply.expiresAt
             controlTitle = overrideRPM.map { "\(Int($0).formatted()) RPM" } ?? "Temporary speed"
         case "unmanaged":
@@ -279,6 +315,7 @@ import FanlineHardware
             controlTitle = "Control unavailable"
             activeProfile = nil; overrideRPM = nil; overrideUntil = nil
         }
+        if !isPreparingControl { submittedProfile = nil; submittedOverrideRPM = nil }
     }
 
     func applyProfile() async {
@@ -292,6 +329,11 @@ import FanlineHardware
             let reply = try await connection.send(.apply(value))
             consume(reply)
             if let failure = reply.error { throw LibraryError.message(failure) }
+            if reply.mode == "preparing" {
+                submittedProfile = value
+                message = "Preparing fan control. System Automatic cancels the handoff."
+                return
+            }
             guard reply.mode == "profile" else { throw LibraryError.message("The service did not confirm curve control.") }
             activeProfile = value
             controlTitle = value.name
@@ -307,6 +349,11 @@ import FanlineHardware
             let reply = try await connection.send(.override(rpm: rpm, duration: duration))
             consume(reply)
             if let failure = reply.error { throw LibraryError.message(failure) }
+            if reply.mode == "preparing" {
+                submittedOverrideRPM = rpm
+                message = "Preparing fan control. The duration starts when control is confirmed."
+                return
+            }
             guard reply.mode == "override" else { throw LibraryError.message("The service did not confirm the requested speed.") }
             overrideRPM = rpm
             overrideUntil = reply.expiresAt
@@ -336,7 +383,9 @@ import FanlineHardware
         polling?.cancel()
         polling = nil
         persist()
-        _ = await restoreAutomatic(showError: false)
+        if activeProfile != nil || overrideRPM != nil || isPreparingControl || isRecoveringControl {
+            _ = await restoreAutomatic(showError: false)
+        }
         connection.invalidate()
     }
 }

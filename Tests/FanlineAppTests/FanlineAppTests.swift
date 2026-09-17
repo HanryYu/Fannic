@@ -4,6 +4,7 @@ import SwiftUI
 import XCTest
 @testable import Fanline
 import FanlineCore
+import FanlineHardware
 
 @MainActor
 final class FanlineAppTests: XCTestCase {
@@ -16,6 +17,23 @@ final class FanlineAppTests: XCTestCase {
             id: id,
             name: name,
             points: points.map { CurvePoint(temperature: $0.0, rpm: $0.1) }
+        )
+    }
+
+    private func makeHardwareSnapshot(controlAvailability: String = "available") -> HardwareSnapshot {
+        HardwareSnapshot(
+            fans: [
+                FanReading(id: 0, name: "Fan 1", actualRPM: 3_200, minRPM: 2_317, maxRPM: 7_826),
+                FanReading(id: 1, name: "Fan 2", actualRPM: 3_300, minRPM: 2_317, maxRPM: 7_826)
+            ],
+            temperature: 65,
+            temperatureSource: "built-in SoC die aggregate (maximum valid die reading)",
+            thermalState: "nominal",
+            controlAvailability: controlAvailability,
+            controlReason: controlAvailability == "available"
+                ? nil
+                : "Fanline hardware access is read-only; control requires the authorized helper.",
+            mode: controlAvailability == "available" ? "manual" : "automatic"
         )
     }
 
@@ -211,6 +229,76 @@ final class FanlineAppTests: XCTestCase {
         XCTAssertEqual(siblings.filter { $0.lastPathComponent.hasPrefix("profiles-recovery-") }.count, 1)
     }
 
+    func testPreparingControlDisablesApplyUntilProfileConfirmation() throws {
+        let fixture = try makeStore()
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+        let snapshot = makeHardwareSnapshot()
+        store.snapshot = snapshot
+        store.helperConnected = true
+
+        XCTAssertTrue(store.canApply)
+        store.consume(ServiceReply(snapshot: snapshot, mode: "preparing"))
+        XCTAssertTrue(store.isPreparingControl)
+        XCTAssertFalse(store.canApply)
+        XCTAssertEqual(store.controlTitle, "Preparing control…")
+
+        store.consume(ServiceReply(snapshot: snapshot, mode: "profile", activeProfileID: store.profile.id))
+        XCTAssertFalse(store.isPreparingControl)
+        XCTAssertEqual(store.activeProfile?.id, store.profile.id)
+        XCTAssertTrue(store.canApply)
+    }
+
+    func testPreparingControlExitsForAutomaticAndFailureReplies() throws {
+        let fixture = try makeStore()
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+        let snapshot = makeHardwareSnapshot()
+        store.snapshot = snapshot
+        store.helperConnected = true
+
+        store.consume(ServiceReply(snapshot: snapshot, mode: "preparing"))
+        store.consume(ServiceReply(snapshot: snapshot, mode: "automatic"))
+        XCTAssertFalse(store.isPreparingControl)
+        XCTAssertNil(store.activeProfile)
+        XCTAssertEqual(store.controlTitle, "System Automatic")
+
+        store.consume(ServiceReply(snapshot: snapshot, mode: "preparing"))
+        store.consume(ServiceReply(snapshot: snapshot, mode: "unavailable", error: "handoff failed"))
+        XCTAssertFalse(store.isPreparingControl)
+        XCTAssertNil(store.activeProfile)
+        XCTAssertEqual(store.controlTitle, "Control unavailable")
+        XCTAssertFalse(store.canApply)
+    }
+
+    func testRecoveryAndMissingTelemetryCannotOfferNewControl() throws {
+        let fixture = try makeStore()
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+        let snapshot = makeHardwareSnapshot()
+        store.helperConnected = true
+        store.consume(ServiceReply(snapshot: snapshot, mode: "recovering", error: "retrying automatic restore"))
+        XCTAssertTrue(store.isRecoveringControl)
+        XCTAssertFalse(store.canApply)
+        XCTAssertEqual(store.controlTitle, "Restoring automatic…")
+        store.consume(ServiceReply(snapshot: snapshot, mode: "automatic"))
+        XCTAssertFalse(store.isRecoveringControl)
+        XCTAssertTrue(store.canApply)
+        store.consume(ServiceReply(mode: "unavailable", error: "no sample"), updateSnapshot: false)
+        XCTAssertNil(store.snapshot)
+        XCTAssertFalse(store.canApply)
+    }
+
+    func testReadOnlySnapshotCannotApplyEvenWithHealthyTelemetry() throws {
+        let fixture = try makeStore()
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+        store.snapshot = makeHardwareSnapshot(controlAvailability: "readOnly")
+        store.helperConnected = true
+
+        XCTAssertFalse(store.canApply)
+    }
+
     func testPreferencesDecodeAppliesAllowedValuesAndSafeFallbacks() throws {
         let suiteName = "FanlineAppTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -243,8 +331,11 @@ final class FanlineAppTests: XCTestCase {
     func testMainAndSettingsViewsRenderOffscreen() throws {
         // Keep this fixture aligned with the shipped visual profile.  Other
         // tests intentionally use small custom curves to exercise editing.
-        let fixture = try makeStore(profiles: [FanProfile.presets[0]])
+        let fixture = try makeStore(profiles: FanProfile.presets)
         defer { removeTemporaryDirectory(fixture.directory) }
+        fixture.store.snapshot = makeHardwareSnapshot(controlAvailability: "readOnly")
+        fixture.store.helperConnected = false
+        fixture.store.controlTitle = "System Automatic"
         let application = NSApplication.shared
         application.appearance = NSAppearance(named: .aqua)
 
@@ -260,27 +351,49 @@ final class FanlineAppTests: XCTestCase {
             size: NSSize(width: 1_120, height: 740),
             to: renderDirectory.appendingPathComponent("render-main.png")
         )
+        let compactMainData = try renderPNG(
+            rootView: ZStack {
+                Color(nsColor: .windowBackgroundColor)
+                ContentView(store: fixture.store)
+            }.frame(width: 900, height: 620),
+            size: NSSize(width: 900, height: 620),
+            to: renderDirectory.appendingPathComponent("render-main-compact.png")
+        )
         let settingsData = try renderPNG(
             rootView: ZStack {
                 Color(nsColor: .windowBackgroundColor)
                 SettingsView(store: fixture.store)
-            }.frame(width: 570, height: 490),
-            size: NSSize(width: 570, height: 490),
+            }.frame(width: 570, height: 540),
+            size: NSSize(width: 570, height: 540),
+            styleMask: [.titled, .closable],
             to: renderDirectory.appendingPathComponent("render-settings.png")
         )
+        fixture.store.settingsSection = .control
+        let controlSettingsData = try renderPNG(
+            rootView: ZStack {
+                Color(nsColor: .windowBackgroundColor)
+                SettingsView(store: fixture.store)
+            }.frame(width: 570, height: 540),
+            size: NSSize(width: 570, height: 540),
+            styleMask: [.titled, .closable],
+            to: renderDirectory.appendingPathComponent("render-settings-control.png")
+        )
         XCTAssertGreaterThan(mainData, 0)
+        XCTAssertGreaterThan(compactMainData, 0)
         XCTAssertGreaterThan(settingsData, 0)
+        XCTAssertGreaterThan(controlSettingsData, 0)
     }
 
     private func renderPNG<Content: SwiftUI.View>(
         rootView: Content,
         size: NSSize,
+        styleMask: NSWindow.StyleMask = .borderless,
         to url: URL
     ) throws -> Int {
         let hostingView = NSHostingView(rootView: rootView)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: .borderless,
+            styleMask: styleMask,
             backing: .buffered,
             defer: true
         )

@@ -1,5 +1,7 @@
 import Foundation
 
+enum SettingsSection: Hashable { case general, control, about }
+
 enum TemperatureUnit: String, Codable, CaseIterable {
     case celsius = "Celsius", fahrenheit = "Fahrenheit"
     var symbol: String { self == .celsius ? "°C" : "°F" }

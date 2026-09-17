@@ -4,12 +4,12 @@ import ServiceManagement
 struct SettingsView: View {
     @Bindable var store: AppStore
     var body: some View {
-        TabView {
-            GeneralSettings(store: store).tabItem { Label("General", systemImage: "gearshape") }
-            ControlSettings(store: store).tabItem { Label("Control", systemImage: "fan") }
-            AboutSettings(store: store).tabItem { Label("About", systemImage: "info.circle") }
+        TabView(selection: $store.settingsSection) {
+            GeneralSettings(store: store).tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsSection.general)
+            ControlSettings(store: store).tabItem { Label("Control", systemImage: "fan") }.tag(SettingsSection.control)
+            AboutSettings(store: store).tabItem { Label("About", systemImage: "info.circle") }.tag(SettingsSection.about)
         }
-        .frame(width: 570, height: 490)
+        .frame(width: 570, height: 540)
         .onAppear { store.serviceManager.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in store.serviceManager.refresh() }
     }
@@ -24,7 +24,7 @@ private struct GeneralSettings: View {
                     get: { store.serviceManager.loginEnabled },
                     set: { value in Task { await store.serviceManager.setLoginEnabled(value) } }))
                     .disabled(store.serviceManager.isUpdating)
-                Text("Fanline opens in System Automatic. Custom control is never resumed silently after launch.")
+                Text("Fanline starts without applying a custom profile. Custom control is never resumed silently after launch.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Appearance") {
@@ -58,6 +58,8 @@ private struct ControlSettings: View {
                 LabeledContent("Authorization", value: store.serviceManager.statusTitle)
                 LabeledContent("Connection", value: store.helperConnected ? "Connected" : "Not connected")
                 Text("A small, signed service handles fan writes and restores automatic control when the app disconnects. macOS asks you to authorize it once.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Hardware control is experimental in 0.1. Compatibility depends on your Mac and macOS version.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     if store.serviceManager.status == .enabled {

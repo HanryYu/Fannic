@@ -4,6 +4,10 @@ A native macOS fan utility built around **temperature curves**, with precise poi
 
 SwiftUI · Swift 6 · IOKit · signed XPC helper · no third-party packages
 
+![Fanline curve editor with an injected read-only test fixture](docs/images/main.png)
+
+The image is rendered from the native views with test telemetry. Live readings come from hardware; missing values are never replaced with this fixture.
+
 ## Features
 
 - A horizontal library of curve profiles, with create, duplicate, rename, delete, and JSON import/export.
@@ -19,7 +23,7 @@ SwiftUI · Swift 6 · IOKit · signed XPC helper · no third-party packages
 
 Fan reads and writes use an undocumented AppleSMC interface. Temperature reads on Apple Silicon also use exported IOKit HID functions. Compatibility can change with the machine and OS. The app reports unavailable sources and refused writes; it never substitutes example values for missing telemetry.
 
-The UI remains a curve editor and read-only monitor until its service is authorized in Settings. The service validates the client's signing identity and accepts only a small Codable command protocol. Fan targets are clamped to hardware limits. Firmware refusal is an error, not a successful transition.
+The UI remains a curve editor and read-only monitor until its service is authorized in Settings. The service validates the client's signing identity and accepts only a small Codable command protocol. Fan targets are clamped to hardware limits. Firmware refusal is an error, not a successful transition. Apple Silicon uses a bounded, cancellable control handoff; the app shows **Preparing control** until mode and target readback confirm it. Temporary durations begin only after confirmation.
 
 See [the hardware notes](docs/hardware.md) and [the product contract](docs/PRODUCT.md) for exact implementation boundaries. Current validation and known limitations are recorded in [VALIDATION.md](docs/VALIDATION.md).
 
@@ -89,4 +93,4 @@ Profiles live in `~/Library/Application Support/Fanline/profiles.json`. The help
 
 Keep hardware operations out of views. Validate inputs at both the UI and privilege boundary. Every change to recovery behavior needs a deterministic test. Hardware reports should include model, OS version, capability/error output, and whether control was actually tested. Never claim a sensor is Apple's factory-policy input without evidence.
 
-MIT License. The app icon uses Apple's SF Symbols fan glyph. Apple, macOS, and SF Symbols are trademarks of Apple Inc.; this is an independent project.
+MIT License, including the original curve artwork used for the application icon. Interface controls use system-provided SF Symbols at runtime. Apple, macOS, and SF Symbols are trademarks of Apple Inc.; this is an independent project.

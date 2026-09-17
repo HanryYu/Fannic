@@ -15,7 +15,7 @@ Test hardware changes with injected operations first. Merely compiling an AppleS
 swift test --disable-sandbox
 ```
 
-To regenerate the app icon from the platform SF Symbol:
+To regenerate the original curve artwork used for the app icon:
 
 ```sh
 mkdir -p work

@@ -11,10 +11,14 @@ let package = Package(
     ],
     targets: [
         .target(name: "FanlineCore"),
-        .target(name: "FanlineHardware", dependencies: ["FanlineCore"],
+        .target(name: "CSMC", publicHeadersPath: "include",
+                linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]),
+        .target(name: "FanlineHardware", dependencies: ["FanlineCore", "CSMC"],
                 linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("Security")]),
-        .executableTarget(name: "FanlineHelper", dependencies: ["FanlineCore", "FanlineHardware"]),
+        .executableTarget(name: "FanlineHelper", dependencies: ["FanlineCore", "FanlineHardware", "CSMC"]),
         .executableTarget(name: "Fanline", dependencies: ["FanlineCore", "FanlineHardware"]),
-        .testTarget(name: "FanlineCoreTests", dependencies: ["FanlineCore"])
+        .testTarget(name: "FanlineCoreTests", dependencies: ["FanlineCore"]),
+        .testTarget(name: "FanlineAppTests", dependencies: ["Fanline", "FanlineCore", "FanlineHardware"]),
+        .testTarget(name: "FanlineHardwareTests", dependencies: ["FanlineHardware", "FanlineHelper", "FanlineCore"])
     ]
 )

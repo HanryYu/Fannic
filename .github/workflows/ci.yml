@@ -1,0 +1,16 @@
+name: Swift validation
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: swift --version
+      - name: Test without hardware writes
+        run: swift test --disable-sandbox
+      - name: Build release executables
+        run: swift build --disable-sandbox -c release

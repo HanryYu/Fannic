@@ -1,0 +1,311 @@
+import AppKit
+import Foundation
+import SwiftUI
+import XCTest
+@testable import Fanline
+import FanlineCore
+
+@MainActor
+final class FanlineAppTests: XCTestCase {
+    private func makeProfile(
+        id: UUID = UUID(),
+        name: String = "Office",
+        points: [(Double, Double)] = [(20, 1_000), (50, 2_000), (80, 5_000)]
+    ) -> FanProfile {
+        FanProfile(
+            id: id,
+            name: name,
+            points: points.map { CurvePoint(temperature: $0.0, rpm: $0.1) }
+        )
+    }
+
+    private func makeStore(
+        profiles: [FanProfile] = [],
+        preferences: Preferences = Preferences()
+    ) throws -> (store: AppStore, persistence: ProfilePersistence, directory: URL) {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FanlineAppTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let persistence = ProfilePersistence(directory: directory)
+        try persistence.save(profiles.isEmpty ? [makeProfile()] : profiles)
+        let store = AppStore(
+            persistence: persistence,
+            preferences: preferences,
+            persistPreferences: false,
+            monitoringEnabled: false
+        )
+        return (store, persistence, directory)
+    }
+
+    private func removeTemporaryDirectory(_ directory: URL) {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func testInjectedPersistenceLoadsProfileAndInitialPointSelection() throws {
+        let thirdPointID = UUID()
+        let office = FanProfile(id: UUID(), name: "Office", points: [
+            CurvePoint(temperature: 20, rpm: 1_000),
+            CurvePoint(temperature: 50, rpm: 2_000),
+            CurvePoint(id: thirdPointID, temperature: 80, rpm: 5_000)
+        ])
+        let fixture = try makeStore(profiles: [office])
+        defer { removeTemporaryDirectory(fixture.directory) }
+
+        XCTAssertEqual(fixture.store.persistence.url, fixture.directory.appendingPathComponent("profiles.json"))
+        XCTAssertEqual(fixture.store.profiles, [office])
+        XCTAssertEqual(fixture.store.selectedProfileID, office.id)
+        XCTAssertEqual(fixture.store.selectedPointID, thirdPointID)
+        XCTAssertEqual(try fixture.persistence.load(), [office])
+    }
+
+    func testCreateDuplicateRenameAndDeleteRoundTripThroughPersistence() throws {
+        let office = makeProfile()
+        let fixture = try makeStore(profiles: [office])
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+
+        store.createProfile(duplicating: true)
+        XCTAssertEqual(store.profiles.count, 2)
+        let duplicate = store.profile
+        XCTAssertEqual(duplicate.name, "Office copy")
+        XCTAssertNotEqual(duplicate.id, office.id)
+        XCTAssertNotEqual(duplicate.points.map(\.id), office.points.map(\.id))
+
+        store.rename("  Quiet office  ")
+        XCTAssertEqual(store.profile.name, "Quiet office")
+        XCTAssertEqual(try fixture.persistence.load(), store.profiles)
+
+        store.deleteProfile()
+        XCTAssertEqual(store.profiles, [office])
+        XCTAssertEqual(store.selectedProfileID, office.id)
+        XCTAssertEqual(try fixture.persistence.load(), [office])
+    }
+
+    func testCreateProfileUsesBalancedTemplateAndCapsLibraryAt64() throws {
+        let office = makeProfile()
+        let fixture = try makeStore(profiles: [office])
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+
+        store.createProfile()
+        XCTAssertEqual(store.profile.name, "Untitled")
+        XCTAssertEqual(store.profile.points.map(\.temperature), FanProfile.presets[0].points.map(\.temperature))
+        XCTAssertEqual(store.profile.points.map(\.rpm), FanProfile.presets[0].points.map(\.rpm))
+
+        let cappedProfiles = (0..<64).map { index in
+            makeProfile(id: UUID(), name: "Profile \(index)")
+        }
+        let cappedFixture = try makeStore(profiles: cappedProfiles)
+        defer { removeTemporaryDirectory(cappedFixture.directory) }
+        cappedFixture.store.createProfile()
+        XCTAssertEqual(cappedFixture.store.profiles.count, 64)
+        XCTAssertEqual(cappedFixture.store.error, "You can save up to 64 profiles.")
+    }
+
+    func testDeleteRunningProfileIsRejectedUntilAutomaticIsRestored() throws {
+        let office = makeProfile()
+        let fixture = try makeStore(profiles: [office, makeProfile(name: "Travel")])
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+        store.activeProfile = store.profile
+
+        store.deleteProfile()
+
+        XCTAssertEqual(store.profiles.count, 2)
+        XCTAssertEqual(store.error, "Restore system automatic before deleting the running profile.")
+    }
+
+    func testMovePointClampsToNeighborsAndPersistsWhenRequested() throws {
+        let firstID = UUID()
+        let middleID = UUID()
+        let lastID = UUID()
+        let profile = FanProfile(id: UUID(), name: "Office", points: [
+            CurvePoint(id: firstID, temperature: 20, rpm: 1_000),
+            CurvePoint(id: middleID, temperature: 50, rpm: 2_000),
+            CurvePoint(id: lastID, temperature: 80, rpm: 5_000)
+        ])
+        let fixture = try makeStore(profiles: [profile])
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+
+        store.movePoint(middleID, temperature: -50, rpm: -100, save: true)
+        XCTAssertEqual(store.profile.points[1].temperature, 21)
+        XCTAssertEqual(store.profile.points[1].rpm, 1_000)
+        XCTAssertEqual(try fixture.persistence.load(), store.profiles)
+
+        store.movePoint(middleID, temperature: 999, rpm: 99_999)
+        XCTAssertEqual(store.profile.points[1].temperature, 79)
+        XCTAssertEqual(store.profile.points[1].rpm, 5_000)
+
+        store.movePoint(firstID, temperature: -999, rpm: -999, save: false)
+        XCTAssertEqual(store.profile.points[0].temperature, 20)
+        XCTAssertEqual(store.profile.points[0].rpm, 0)
+        store.movePoint(lastID, temperature: 999, rpm: 99_999, save: false)
+        XCTAssertEqual(store.profile.points[2].temperature, 110)
+        XCTAssertEqual(store.profile.points[2].rpm, 10_000)
+
+        let beforeInvalidMove = store.profile
+        store.movePoint(middleID, temperature: .nan, rpm: 3_000)
+        XCTAssertEqual(store.profile, beforeInvalidMove)
+    }
+
+    func testAddAndRemovePointKeepsProfileValidAndSelectionCoherent() throws {
+        let profile = makeProfile(points: [(20, 0), (30, 1_000), (90, 5_000)])
+        let fixture = try makeStore(profiles: [profile])
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+
+        store.addPoint()
+        XCTAssertEqual(store.profile.points.count, 4)
+        XCTAssertNotNil(store.selectedPointID)
+        XCTAssertEqual(store.profile.points.map(\.temperature), [20, 30, 60, 90])
+        XCTAssertEqual(store.profile.rpm(at: 60), 3_000, accuracy: 0.000_001)
+        XCTAssertNoThrow(try store.profile.validated())
+
+        store.removePoint()
+        XCTAssertEqual(store.profile.points.count, 3)
+        XCTAssertEqual(store.selectedPointID, store.profile.points.first?.id)
+        XCTAssertNoThrow(try store.profile.validated())
+
+        store.select(store.profile.points.last!.id)
+        store.removePoint()
+        XCTAssertEqual(store.profile.points.count, 2)
+        store.removePoint()
+        XCTAssertEqual(store.profile.points.count, 2)
+    }
+
+    func testProfilePersistenceEncodesAndDecodesVersionedImportData() throws {
+        let profiles = [makeProfile(), makeProfile(name: "Travel")]
+        let fixture = try makeStore(profiles: profiles)
+        defer { removeTemporaryDirectory(fixture.directory) }
+
+        let encoded = try fixture.persistence.encoded(profiles)
+        let text = String(decoding: encoded, as: UTF8.self)
+        XCTAssertTrue(text.contains("\"version\""))
+        XCTAssertTrue(text.contains("\"profiles\""))
+        XCTAssertEqual(try fixture.persistence.decode(encoded), profiles)
+
+        let wrongVersion = Data(#"{"version":2,"profiles":[]}"#.utf8)
+        XCTAssertThrowsError(try fixture.persistence.decode(wrongVersion)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("unsupported") || error.localizedDescription.contains("version"))
+        }
+
+        let oversized = Data(repeating: 0, count: ProfileDocument.maximumEncodedSize + 1)
+        XCTAssertThrowsError(try fixture.persistence.decode(oversized)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("1 MB"))
+        }
+    }
+
+    func testInvalidProfileLoadCreatesRecoveryCopyAndLeavesOriginalUntouched() throws {
+        let fixture = try makeStore()
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let invalidData = Data(#"{"version":2,"profiles":[]}"#.utf8)
+        try invalidData.write(to: fixture.persistence.url, options: .atomic)
+
+        XCTAssertThrowsError(try fixture.persistence.load())
+        XCTAssertEqual(try Data(contentsOf: fixture.persistence.url), invalidData)
+        let siblings = try FileManager.default.contentsOfDirectory(
+            at: fixture.directory,
+            includingPropertiesForKeys: nil
+        )
+        XCTAssertEqual(siblings.filter { $0.lastPathComponent.hasPrefix("profiles-recovery-") }.count, 1)
+    }
+
+    func testPreferencesDecodeAppliesAllowedValuesAndSafeFallbacks() throws {
+        let suiteName = "FanlineAppTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let key = "preferences.v1"
+
+        var valid = Preferences()
+        valid.temperatureUnit = .fahrenheit
+        valid.menuBarDisplay = .speed
+        valid.monitoringInterval = 10
+        valid.defaultDuration = 3_600
+        defaults.set(try JSONEncoder().encode(valid), forKey: key)
+        XCTAssertEqual(Preferences.load(from: defaults), valid)
+
+        var invalid = valid
+        invalid.monitoringInterval = 99
+        invalid.defaultDuration = 99
+        defaults.set(try JSONEncoder().encode(invalid), forKey: key)
+        let recovered = Preferences.load(from: defaults)
+        XCTAssertEqual(recovered.temperatureUnit, .fahrenheit)
+        XCTAssertEqual(recovered.menuBarDisplay, .speed)
+        XCTAssertEqual(recovered.monitoringInterval, 2)
+        XCTAssertEqual(recovered.defaultDuration, 900)
+
+        defaults.set(Data([0x00, 0x01]), forKey: key)
+        XCTAssertEqual(Preferences.load(from: defaults), Preferences())
+    }
+
+    func testMainAndSettingsViewsRenderOffscreen() throws {
+        // Keep this fixture aligned with the shipped visual profile.  Other
+        // tests intentionally use small custom curves to exercise editing.
+        let fixture = try makeStore(profiles: [FanProfile.presets[0]])
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let application = NSApplication.shared
+        application.appearance = NSAppearance(named: .aqua)
+
+        let renderDirectory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("work", isDirectory: true)
+        try FileManager.default.createDirectory(at: renderDirectory, withIntermediateDirectories: true)
+
+        let mainData = try renderPNG(
+            rootView: ZStack {
+                Color(nsColor: .windowBackgroundColor)
+                ContentView(store: fixture.store)
+            }.frame(width: 1_120, height: 740),
+            size: NSSize(width: 1_120, height: 740),
+            to: renderDirectory.appendingPathComponent("render-main.png")
+        )
+        let settingsData = try renderPNG(
+            rootView: ZStack {
+                Color(nsColor: .windowBackgroundColor)
+                SettingsView(store: fixture.store)
+            }.frame(width: 570, height: 490),
+            size: NSSize(width: 570, height: 490),
+            to: renderDirectory.appendingPathComponent("render-settings.png")
+        )
+        XCTAssertGreaterThan(mainData, 0)
+        XCTAssertGreaterThan(settingsData, 0)
+    }
+
+    private func renderPNG<Content: SwiftUI.View>(
+        rootView: Content,
+        size: NSSize,
+        to url: URL
+    ) throws -> Int {
+        let hostingView = NSHostingView(rootView: rootView)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: true
+        )
+        window.contentView = hostingView
+        hostingView.frame = NSRect(origin: .zero, size: size)
+        window.layoutIfNeeded()
+        hostingView.layoutSubtreeIfNeeded()
+        // SwiftUI resolves GeometryReader dimensions in a second pass during
+        // an offscreen host layout.
+        hostingView.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        hostingView.layoutSubtreeIfNeeded()
+        guard let bitmap = hostingView.bitmapImageRepForCachingDisplay(in: hostingView.bounds) else {
+            throw RenderError.cannotCreateBitmap
+        }
+        hostingView.cacheDisplay(in: hostingView.bounds, to: bitmap)
+        guard let data = bitmap.representation(using: .png, properties: [:]) else {
+            throw RenderError.cannotEncodePNG
+        }
+        try data.write(to: url, options: .atomic)
+        return data.count
+    }
+
+    private enum RenderError: Error {
+        case cannotCreateBitmap
+        case cannotEncodePNG
+    }
+}

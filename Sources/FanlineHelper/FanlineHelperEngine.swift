@@ -618,7 +618,7 @@ public final class FanlineHelperEngine: @unchecked Sendable {
         // Ftst/mode rejections are retained internally for diagnostics but
         // must not be surfaced as a failed user command while the watchdog
         // still has time to complete the handoff.
-        let reportedError = error ?? (mode == "preparing" ? nil : lastError)
+        let reportedError = error ?? (mode == "preparing" && !pendingRestore ? nil : lastError)
         let reportedMode: String
         if pendingRestore {
             // Recovery is a distinct UI state. The helper may still have the

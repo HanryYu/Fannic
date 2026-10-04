@@ -10,9 +10,7 @@ struct MenuBarView: View {
     }
     var body: some View {
         Text(store.controlTitle)
-        if let until = store.overrideUntil {
-            Text("Automatic at \(until.formatted(date: .omitted, time: .shortened))")
-        }
+        if let until = store.overrideUntil { Text("Automatic at \(until.formatted(date: .omitted, time: .shortened))") }
         Text("Temperature: \(store.currentTemperature)")
         Divider()
         Button("System Automatic") { Task { await store.restoreAutomatic() } }
@@ -20,18 +18,16 @@ struct MenuBarView: View {
         Menu("Curve profiles") {
             ForEach(store.profiles) { profile in
                 Button(String(profile.name.prefix(28))) {
-                    store.select(profile.id)
-                    Task { await store.applyProfile() }
+                    ProfileEditCommit.send(for: store)
+                    store.requestProfileActivation(profile.id)
                 }
             }
-        }.disabled(!store.canApply)
+        }
         Section("Temporary speed") {
             ForEach(speeds, id: \.self) { speed in
                 Menu("\(speed.formatted()) RPM") {
                     ForEach([300.0, 900, 1800, 3600], id: \.self) { duration in
-                        Button {
-                            Task { await store.setOverride(rpm: Double(speed), duration: duration) }
-                        } label: {
+                        Button { Task { await store.setOverride(rpm: Double(speed), duration: duration) } } label: {
                             if duration == store.preferences.defaultDuration {
                                 Label(duration == 3600 ? "1 hour" : "\(Int(duration / 60)) minutes", systemImage: "star")
                             } else { Text(duration == 3600 ? "1 hour" : "\(Int(duration / 60)) minutes") }

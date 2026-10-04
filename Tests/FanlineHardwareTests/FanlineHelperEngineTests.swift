@@ -393,6 +393,26 @@ final class FanlineHelperEngineTests: XCTestCase {
         XCTAssertFalse(hardware.isFirmwareHandoffEnabled())
     }
 
+    func testFailedPreparingRecoveryReportsItsError() {
+        let clock = TestClock(date: t0)
+        let hardware = FakeHardware(clock: clock)
+        let operations = FanlineHelperOperations(
+            snapshot: { hardware.snapshot() },
+            setAutomatic: { try hardware.setAutomatic() },
+            setSpeed: { try hardware.setSpeed($0, $1) },
+            setFirmwareHandoff: { enabled in
+                if !enabled { throw FanlineIPCError.hardwareFailure("injected handoff release failure") }
+            }
+        )
+        let engine = FanlineHelperEngine(operations: operations, stateURL: nil)
+        XCTAssertEqual(engine.process(.override(rpm: 2_000, duration: 10)).mode, "preparing")
+
+        let cancelled = engine.process(.cancel)
+        XCTAssertEqual(cancelled.mode, "recovering")
+        XCTAssertTrue(cancelled.error?.contains("injected handoff release failure") == true)
+        XCTAssertEqual(hardware.speedCallCount, 0)
+    }
+
     func testDisconnectRestoreFailureCannotStartAnotherControlRequest() throws {
         let clock = TestClock(date: t0)
         let hardware = FakeHardware(clock: clock, fanCount: 2, requiresFirmwareHandoff: true)

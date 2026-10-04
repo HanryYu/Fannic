@@ -2,7 +2,12 @@ import Foundation
 import Security
 import FanlineHardware
 
-@MainActor final class HelperConnection {
+@MainActor protocol FanControlConnecting: AnyObject {
+    func send(_ request: ServiceRequest) async throws -> ServiceReply
+    func invalidate()
+}
+
+@MainActor final class HelperConnection: FanControlConnecting {
     private var connection: NSXPCConnection?
     private var connectionID: UUID?
 
@@ -18,12 +23,18 @@ import FanlineHardware
             let identifier = UUID()
             candidate.remoteObjectInterface = NSXPCInterface(with: FanServiceProtocol.self)
             candidate.setCodeSigningRequirement("anchor apple generic and identifier \"io.fanline.helper\" and certificate leaf[subject.OU] = \"\(team)\"")
-            candidate.interruptionHandler = { [weak self] in Task { @MainActor in
-                if self?.connectionID == identifier { self?.invalidate() }
-            } }
-            candidate.invalidationHandler = { [weak self] in Task { @MainActor in
-                if self?.connectionID == identifier { self?.connection = nil; self?.connectionID = nil }
-            } }
+            let interruptionHandler: @Sendable () -> Void = { [weak self] in
+                Task { @MainActor [weak self] in
+                    if self?.connectionID == identifier { self?.invalidate() }
+                }
+            }
+            candidate.interruptionHandler = interruptionHandler
+            let invalidationHandler: @Sendable () -> Void = { [weak self] in
+                Task { @MainActor [weak self] in
+                    if self?.connectionID == identifier { self?.connection = nil; self?.connectionID = nil }
+                }
+            }
+            candidate.invalidationHandler = invalidationHandler
             candidate.resume()
             connection = candidate
             connectionID = identifier
@@ -34,21 +45,25 @@ import FanlineHardware
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                 gate.finish(.failure(LibraryError.message("The fan control service did not respond. Its safety lease will return control to the system.")))
             }
-            guard let proxy = connection.remoteObjectProxyWithErrorHandler({ error in gate.finish(.failure(error)) }) as? FanServiceProtocol else {
+            let errorHandler: @Sendable (any Error) -> Void = { error in
+                gate.finish(.failure(error))
+            }
+            guard let proxy = connection.remoteObjectProxyWithErrorHandler(errorHandler) as? FanServiceProtocol else {
                 gate.finish(.failure(LibraryError.message("Could not connect to the fan control service.")))
                 return
             }
-            proxy.request(data) { reply in
+            let replyHandler: @Sendable (Data) -> Void = { reply in
                 do {
                     guard reply.count <= 1_048_576 else { throw LibraryError.message("The service response exceeded its size limit.") }
                     gate.finish(.success(try JSONDecoder().decode(ServiceReply.self, from: reply)))
                 }
                 catch { gate.finish(.failure(error)) }
             }
+            proxy.request(data, reply: replyHandler)
         } } catch { invalidate(); throw error }
     }
 
-    private static func signingTeam() -> String? {
+    static func signingTeam() -> String? {
         var code: SecCode?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
         var staticCode: SecStaticCode?

@@ -3,41 +3,125 @@ import FanlineCore
 
 struct ProfileStrip: View {
     @Bindable var store: AppStore
+    @FocusState private var focusedProfileID: UUID?
+
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 12) {
-                ForEach(store.profiles) { profile in
-                    let selected = store.selectedProfileID == profile.id
-                    Button { store.select(profile.id) } label: {
-                        VStack(spacing: 7) {
-                            CurveThumbnail(profile: profile, selected: selected).frame(height: 31)
-                            HStack(spacing: 4) {
-                                if store.activeProfile?.id == profile.id { Image(systemName: "play.fill").font(.system(size: 8)) }
-                                Text(profile.name).lineLimit(1)
-                            }.font(.system(size: 12, weight: selected ? .semibold : .regular))
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 10)
-                        .frame(width: 136, height: 82)
-                        .background(selected ? Color.accentColor.opacity(0.06) : Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 7))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(selected ? Color.accentColor : Color.primary.opacity(0.09), lineWidth: selected ? 1.5 : 1))
-                        .foregroundStyle(selected ? Color.accentColor : .primary)
-                    }.buttonStyle(.plain)
-                    .accessibilityLabel("\(profile.name) profile")
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .contextMenu {
-                        Button("Duplicate") { store.select(profile.id); store.createProfile(duplicating: true) }
-                        Button("Apply profile") { store.select(profile.id); Task { await store.applyProfile() } }.disabled(!store.canApply)
-                    }
+        VStack(spacing: 0) {
+            HStack {
+                Text("Profiles")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button { ProfileEditCommit.send(for: store); store.createProfile() } label: {
+                    Image(systemName: "plus")
+                        .frame(width: 22, height: 22)
                 }
-                Button { store.createProfile() } label: {
-                    VStack(spacing: 9) {
-                        Image(systemName: "plus").font(.system(size: 22, weight: .light))
-                        Text("New profile").font(.system(size: 12))
-                    }.frame(width: 128, height: 82)
+                .buttonStyle(.borderless)
+                .help("Create a temperature-based profile (⌘N)")
+                .accessibilityLabel("New profile")
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(store.profiles) { profile in
+                            profileRow(profile)
+                                .id(profile.id)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                }
+                .onAppear { proxy.scrollTo(store.selectedProfileID, anchor: .center) }
+                .onChange(of: store.selectedProfileID) { _, id in
+                    proxy.scrollTo(id, anchor: .center)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+            HStack {
+                SettingsLink {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .help("Settings (⌘,)")
+                Spacer(minLength: 0)
+                Menu {
+                    Button("Import Profiles…") { ProfileEditCommit.send(for: store); store.importProfiles() }
+                    Button("Export Profiles…") { ProfileEditCommit.send(for: store); store.exportProfiles() }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .frame(width: 22, height: 22)
+                }
+                .help("Import or export profiles")
+                .accessibilityLabel("Profile library")
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 11))
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func profileRow(_ profile: FanProfile) -> some View {
+        let selected = store.selectedProfileID == profile.id
+        return Button {
+            ProfileEditCommit.send(for: store); store.requestProfileActivation(profile.id)
+            focusedProfileID = profile.id
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "slider.horizontal.3")
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(profile.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                        .lineLimit(1)
+                    Text(store.pendingProfileID == profile.id ? "Starting…" : store.activeProfile?.id == profile.id ? "Active" : "\(profile.points.count) points")
+                        .font(.system(size: 10))
                         .foregroundStyle(.secondary)
-                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.quaternary, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
-                }.buttonStyle(.plain).help("Create a temperature-based profile")
-            }.padding(.horizontal, 26).padding(.vertical, 18)
-        }.scrollIndicators(.hidden)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .background(selected ? Color.accentColor.opacity(0.12) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable()
+        .focused($focusedProfileID, equals: profile.id)
+        .onMoveCommand { direction in
+            guard focusedProfileID == profile.id else { return }
+            moveSelection(direction)
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(profile.name)
+        .accessibilityLabel("\(profile.name), \(store.pendingProfileID == profile.id ? "Starting" : store.activeProfile?.id == profile.id ? "Active" : "\(profile.points.count) points")")
+        .contextMenu {
+            Button("Duplicate") { ProfileEditCommit.send(for: store); store.select(profile.id); store.createProfile(duplicating: true) }
+            Button("Activate profile") { ProfileEditCommit.send(for: store); store.requestProfileActivation(profile.id) }
+        }
+    }
+
+    private func moveSelection(_ direction: MoveCommandDirection) {
+        guard let index = store.profiles.firstIndex(where: { $0.id == store.selectedProfileID }) else { return }
+        let next: Int
+        switch direction {
+        case .up: next = index - 1
+        case .down: next = index + 1
+        default: return
+        }
+        guard store.profiles.indices.contains(next) else { return }
+        let id = store.profiles[next].id
+        ProfileEditCommit.send(for: store)
+        store.requestProfileActivation(id)
+        focusedProfileID = id
     }
 }

@@ -10,10 +10,12 @@ The image is rendered from the native views with test telemetry. Live readings c
 
 ## Features
 
-- A horizontal library of curve profiles, with create, duplicate, rename, delete, and JSON import/export.
+- A scrollable sidebar of curve profiles, with create, duplicate, rename, delete, and JSON import/export. Clicking a profile (or choosing it from the menu) requests activation immediately. First-time macOS approval continues the original selection automatically; no second Apply or Set up action is needed. Editing an active curve keeps an explicit Apply changes action.
 - Temperature/RPM editing by dragging, arrow keys, or precise numeric inputs. Piecewise-linear interpolation and monotonic validation keep curves predictable.
-- System Automatic, a running curve, or a temporary fixed speed. The menu bar asks for speed first, then 5/15/30/60 minutes or **Until stopped**.
-- Native Settings from the toolbar, menu bar, and **⌘,**: login launch, menu-bar content, Celsius/Fahrenheit, refresh interval, preferred override duration, and control-service authorization.
+- System Automatic, a running curve, or a temporary fixed speed. **Fixed RPM…** opens an editor for speed and duration with shared hardware-range validation. The menu bar asks for speed first, then 5/15/30/60 minutes or **Until stopped**.
+- A resizable curve editor, starting at 960 × 640, with a visible **Settings** button, also accessible from the menu bar and **⌘,**: login launch, app visibility, menu-bar content, Celsius/Fahrenheit, refresh interval, preferred override duration, and control-service authorization.
+- A compact 570 × 540 Settings window contains General, Display, Control, and About panels. Display settings include a live menu-bar preview. The editor keeps point selection and numeric inputs directly beneath the chart, with a persistent action area and light/dark appearance. Sensor details and hardware limits are available from the chart’s information button.
+- Choose menu bar and Dock, menu bar only, or hide both in **Settings → Display**. Visibility changes take effect immediately and are saved. When both are hidden, reopen Fanline from Finder or Spotlight to return to the editor and Settings; closing the window keeps the app running.
 - Local JSON storage, atomic writes, explicit import validation, and recovery copies for damaged files.
 - No accounts, analytics, networking, web runtime, or background chart animation.
 
@@ -23,13 +25,15 @@ The image is rendered from the native views with test telemetry. Live readings c
 
 Fan reads and writes use an undocumented AppleSMC interface. Temperature reads on Apple Silicon also use exported IOKit HID functions. Compatibility can change with the machine and OS. The app reports unavailable sources and refused writes; it never substitutes example values for missing telemetry.
 
+Read-only monitoring starts when the app launches, without opening Settings, authorizing the control service, or clicking refresh. Sampling retries automatically and resumes after wake, independently of control operations and connection failures. A stopped fan reporting 0 RPM is a valid reading.
+
 The UI remains a curve editor and read-only monitor until its service is authorized in Settings. The service validates the client's signing identity and accepts only a small Codable command protocol. Fan targets are clamped to hardware limits. Firmware refusal is an error, not a successful transition. Apple Silicon uses a bounded, cancellable control handoff; the app shows **Preparing control** until mode and target readback confirm it. Temporary durations begin only after confirmation.
 
 See [the hardware notes](docs/hardware.md) and [the product contract](docs/PRODUCT.md) for exact implementation boundaries. Current validation and known limitations are recorded in [VALIDATION.md](docs/VALIDATION.md).
 
 ## Build and run
 
-Requires macOS 14+, Xcode with Swift 6, and an Apple development or distribution signing identity for privileged control. Open `Package.swift` in Xcode, or run:
+Requires macOS 14+, a Swift 6 toolchain (Command Line Tools or Xcode), and an Apple development or distribution signing identity for privileged control. An existing identity can be imported without installing Xcode. Open `Package.swift` in Xcode if available, or run:
 
 ```sh
 ./script/build_and_run.sh --verify
@@ -56,9 +60,11 @@ The local build script uses project-local caches and disables SwiftPM's nested b
 ## Enable control
 
 1. Keep the signed application at a stable path (normally `/Applications/Fanline.app`).
-2. Open **Settings → Control → Authorize fan control**.
+2. Select a curve profile. Fanline registers the service when necessary.
 3. Approve the service in macOS System Settings if requested.
-4. Return to Fanline, refresh service status, and apply a curve or choose a menu-bar override.
+4. Fanline detects approval and activates the selected profile automatically. Cancel clears the pending selection. Pending activation is not persisted and is cancelled on sleep or quit. Settings → Control remains available for service management.
+
+An ad-hoc or incomplete build shows its control limitation immediately instead of presenting a setup flow that cannot succeed. It still provides read-only monitoring. There must be an actual signing identity before a signed control build can be produced.
 
 Signing and local launch are not notarization. Public distribution needs your own Developer ID certificate, notarization, and testing on each claimed hardware/OS combination.
 

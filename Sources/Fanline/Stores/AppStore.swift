@@ -25,20 +25,41 @@ import FanlineHardware
     private var lastServiceMode = "unmanaged"
     var helperConnected = false
     var hardwareError: String?
-    let serviceManager = ServiceManager()
+    var controlConnectionError: String?
+    private var readingHardware = false
+    private var refreshingControl = false
+    private var needsLocalTelemetry = true
+    private var telemetryRevision = 0
+    private struct ProfileActivation {
+        let token = UUID()
+        let profile: FanProfile
+    }
+    private var pendingActivation: ProfileActivation?
+    private var activationInFlight = false
+    private var activationTask: Task<Void, Never>?
+    private var shuttingDown = false
+    private var restoreAfterActivation = false
+    var profileActivationStatus: String?
+    var pendingProfileID: UUID? { pendingActivation?.profile.id }
+    var controlSetupIssue: String? { serviceManager.controlSetupIssue }
+    let serviceManager: any AppServiceManaging
     let persistence: ProfilePersistence
     private let persistPreferences: Bool
     private let monitoringEnabled: Bool
     private var savingBlocked = false
-    let connection = HelperConnection()
-    let monitor = HardwareMonitor()
+    let connection: any FanControlConnecting
+    let monitor: any HardwareMonitoring
     private var polling: Task<Void, Never>?
+    private var servicePolling: Task<Void, Never>?
     private var sleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
     private var sleeping = false
     private var lastDisplayRefresh = Date.distantPast
 
-    init(persistence: ProfilePersistence = ProfilePersistence(), preferences: Preferences = Preferences.load(), persistPreferences: Bool = true, monitoringEnabled: Bool = true) {
+    init(persistence: ProfilePersistence = ProfilePersistence(), preferences: Preferences = Preferences.load(), persistPreferences: Bool = true, monitoringEnabled: Bool = true, monitor: any HardwareMonitoring = HardwareMonitor(), connection: any FanControlConnecting = HelperConnection(), serviceManager: any AppServiceManaging = ServiceManager()) {
+        self.connection = connection
+        self.serviceManager = serviceManager
+        self.monitor = monitor
         self.persistence = persistence
         self.preferences = preferences
         self.persistPreferences = persistPreferences
@@ -63,7 +84,7 @@ import FanlineHardware
     var selectedPoint: CurvePoint? { profile.points.first { $0.id == selectedPointID } }
     var draftDiffers: Bool { activeProfile?.id == profile.id && activeProfile != profile }
     var canApply: Bool {
-        guard helperConnected, let snapshot, snapshot.controlAvailability == "available",
+        guard !sleeping, !shuttingDown, helperConnected, let snapshot, snapshot.controlAvailability == "available",
               let temperature = snapshot.temperature, temperature > 0, temperature < 100,
               ["nominal", "fair"].contains(snapshot.thermalState), !snapshot.fans.isEmpty else { return false }
         return !isBusy && !isPreparingControl && !isRecoveringControl && ["automatic", "unmanaged", "profile", "override"].contains(lastServiceMode)
@@ -88,6 +109,114 @@ import FanlineHardware
         selectedProfileID = id
         selectedPointID = profile.points.dropFirst(2).first?.id ?? profile.points.first?.id
         message = nil
+    }
+
+    /// Explicit user selection activates a profile; library edits still use select(_:).
+    func requestProfileActivation(_ id: UUID) {
+        guard !sleeping, !shuttingDown, let value = profiles.first(where: { $0.id == id }) else { return }
+        let wasWaitingForActivation = pendingActivation != nil
+        select(id)
+        error = nil
+        if let controlSetupIssue {
+            pendingActivation = nil
+            profileActivationStatus = nil
+            message = controlSetupIssue
+            return
+        }
+        if canApply && !activationInFlight && activeProfile == value {
+            pendingActivation = nil
+            profileActivationStatus = nil
+            return
+        }
+        pendingActivation = ProfileActivation(profile: value)
+        profileActivationStatus = "Switching to \(value.name)…"
+        serviceManager.refresh()
+        switch serviceManager.status {
+        case .notRegistered:
+            serviceManager.authorize()
+            if let failure = serviceManager.controlError {
+                pendingActivation = nil
+                profileActivationStatus = nil
+                error = failure
+                return
+            }
+        case .requiresApproval:
+            if !wasWaitingForActivation { serviceManager.openApprovalSettings() }
+        case .notFound:
+            pendingActivation = nil
+            profileActivationStatus = nil
+            error = "The control service is unavailable. Reinstall the complete signed app."
+            return
+        default: break
+        }
+        if serviceManager.status == .requiresApproval {
+            profileActivationStatus = "Waiting for macOS approval…"
+        } else if !helperConnected {
+            profileActivationStatus = "Connecting to fan control…"
+        }
+        scheduleProfileActivation()
+    }
+
+    func cancelProfileActivation() {
+        pendingActivation = nil
+        profileActivationStatus = nil
+        if activationInFlight {
+            restoreAfterActivation = true
+        } else if isPreparingControl {
+            Task { await restoreAutomatic() }
+        }
+    }
+
+    private func scheduleProfileActivation() {
+        guard activationTask == nil, pendingActivation != nil, !sleeping, !shuttingDown else { return }
+        activationTask = Task { [weak self] in
+            guard let self else { return }
+            await self.continueProfileActivation()
+            self.activationTask = nil
+        }
+    }
+
+    private func stopProfileActivationForLifecycle() async {
+        pendingActivation = nil
+        profileActivationStatus = nil
+        let task = activationTask
+        task?.cancel()
+        if activationInFlight {
+            // Disconnecting ends the helper lease even if an apply reply is still in flight.
+            connection.invalidate()
+            helperConnected = false
+        }
+        await task?.value
+        restoreAfterActivation = false
+    }
+
+    private func continueProfileActivation() async {
+        guard !shuttingDown, !Task.isCancelled, !sleeping, !refreshingControl, !activationInFlight, let request = pendingActivation else { return }
+        guard !isBusy, !isPreparingControl, !isRecoveringControl, helperConnected, snapshot != nil else { return }
+        guard canApply else {
+            pendingActivation = nil
+            profileActivationStatus = nil
+            message = snapshot?.controlReason ?? "Fan control is not ready. Check the temperature and control status before switching."
+            return
+        }
+        activationInFlight = true
+        profileActivationStatus = "Switching to \(request.profile.name)…"
+        await applyProfile(request.profile)
+        guard !sleeping, !shuttingDown, !Task.isCancelled else {
+            activationInFlight = false
+            return
+        }
+        if pendingActivation?.token == request.token {
+            pendingActivation = nil
+            profileActivationStatus = nil
+        }
+        if restoreAfterActivation {
+            restoreAfterActivation = false
+            _ = await restoreAutomatic(cancelPending: false)
+        }
+        activationInFlight = false
+        // A newer click replaces the queued choice, but never starts a parallel write.
+        if pendingActivation != nil { await continueProfileActivation() }
     }
 
     func persist() {
@@ -160,6 +289,11 @@ import FanlineHardware
 
     func deleteProfile() {
         guard profiles.count > 1 else { return }
+        guard !activationInFlight else { error = "Wait for the current profile switch before deleting a profile."; return }
+        if pendingProfileID == selectedProfileID {
+            pendingActivation = nil
+            profileActivationStatus = nil
+        }
         guard activeProfile?.id != selectedProfileID, submittedProfile?.id != selectedProfileID else { error = "Restore system automatic before deleting the running profile."; return }
         profiles.removeAll { $0.id == selectedProfileID }
         select(profiles[0].id)
@@ -204,7 +338,11 @@ import FanlineHardware
         sleepObserver = center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
+                self.pendingActivation = nil
+                self.profileActivationStatus = nil
                 self.sleeping = true
+                self.telemetryRevision += 1
+                await self.stopProfileActivationForLifecycle()
                 if self.activeProfile != nil || self.overrideRPM != nil || self.isPreparingControl || self.isRecoveringControl {
                     _ = await self.restoreAutomatic(showError: false)
                 }
@@ -226,7 +364,15 @@ import FanlineHardware
                 await self.refreshTelemetry()
             }
         }
+        // Read-only sampling must not wait for authorization, XPC timeouts or a control action.
         polling = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if !self.sleeping && (!self.helperConnected || self.needsLocalTelemetry) { await self.refreshReadOnlyTelemetry() }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        servicePolling = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 if !self.sleeping && !self.isBusy { await self.refreshTelemetry() }
@@ -236,20 +382,37 @@ import FanlineHardware
     }
 
     func refreshTelemetry() async {
+        guard !sleeping, !shuttingDown, !refreshingControl, !isBusy else { return }
+        refreshingControl = true
+        defer { refreshingControl = false }
         serviceManager.refresh()
         let updateDisplay = Date().timeIntervalSince(lastDisplayRefresh) >= preferences.monitoringInterval
         if serviceManager.status == .enabled {
             do {
                 // Every active session renews its independent lease every two seconds.
                 let reply = try await connection.send(activeProfile != nil || overrideRPM != nil || isPreparingControl ? .heartbeat : .status)
+                guard !sleeping, !shuttingDown, !Task.isCancelled else { return }
                 helperConnected = true
-                consume(reply, updateSnapshot: updateDisplay)
-                if updateDisplay { lastDisplayRefresh = Date() }
-                hardwareError = reply.error ?? reply.snapshot?.controlReason
+                let localSnapshot = snapshot?.controlAvailability == "readOnly" ? snapshot : nil
+                consume(reply, updateSnapshot: updateDisplay || snapshot?.controlAvailability != "available")
+                controlConnectionError = reply.error ?? reply.snapshot?.controlReason
+                if let sample = reply.snapshot, !sample.fans.isEmpty {
+                    needsLocalTelemetry = false
+                    if updateDisplay { lastDisplayRefresh = Date() }
+                    hardwareError = sample.temperature == nil ? "Temperature is unavailable; fan speed monitoring is active." : nil
+                    scheduleProfileActivation()
+                    return
+                }
+                // Retain valid local readings when the service has no telemetry.
+                snapshot = localSnapshot
+                // The separate sampling loop handles fallback without delaying control heartbeats.
+                needsLocalTelemetry = true
                 return
             } catch {
+                guard !sleeping, !shuttingDown, !Task.isCancelled else { return }
                 helperConnected = false
-                hardwareError = "Control service unavailable. \(error.localizedDescription)"
+                needsLocalTelemetry = true
+                controlConnectionError = "Control service unavailable. \(error.localizedDescription)"
                 connection.invalidate()
                 activeProfile = nil
                 overrideRPM = nil
@@ -258,28 +421,41 @@ import FanlineHardware
                 isRecoveringControl = false
                 submittedProfile = nil
                 submittedOverrideRPM = nil
-                controlTitle = "Connection lost"
+                controlTitle = snapshot?.mode == "automatic" ? "System Automatic" : snapshot?.mode == "manual" ? "External control" : "Not controlling"
             }
         } else {
             helperConnected = false
+            needsLocalTelemetry = true
+            controlConnectionError = nil
         }
-        guard updateDisplay else { return }
+    }
+
+    /// Retries automatically after failures; local readings never require the privileged service.
+    func refreshReadOnlyTelemetry() async {
+        guard !sleeping, !readingHardware,
+              snapshot == nil || Date().timeIntervalSince(lastDisplayRefresh) >= preferences.monitoringInterval else { return }
+        readingHardware = true
+        let revision = telemetryRevision
+        defer { readingHardware = false }
         do {
             let value = try await monitor.snapshot()
+            guard !sleeping, !shuttingDown, !Task.isCancelled, revision == telemetryRevision else { return }
             snapshot = value
             lastDisplayRefresh = Date()
-            if serviceManager.status != .enabled {
+            if !helperConnected {
                 controlTitle = value.mode == "automatic" ? "System Automatic" : value.mode == "manual" ? "External control" : "Not controlling"
-                hardwareError = value.temperature == nil ? value.controlReason : nil
             }
+            hardwareError = value.temperature == nil ? "Temperature is unavailable; fan speed monitoring is active." : nil
         } catch {
+            guard !sleeping, !shuttingDown, !Task.isCancelled, revision == telemetryRevision else { return }
             snapshot = nil
-            hardwareError = error.localizedDescription
-            if serviceManager.status != .enabled { controlTitle = "Hardware unavailable" }
+            hardwareError = "Readings unavailable. Retrying automatically. \(error.localizedDescription)"
+            if !helperConnected { controlTitle = "Monitoring unavailable" }
         }
     }
 
     func consume(_ reply: ServiceReply, updateSnapshot: Bool = true) {
+        if reply.snapshot?.fans.isEmpty == false && updateSnapshot { telemetryRevision += 1 }
         lastServiceMode = reply.mode
         if reply.snapshot == nil { snapshot = nil }
         else if updateSnapshot { snapshot = reply.snapshot }
@@ -318,15 +494,16 @@ import FanlineHardware
         if !isPreparingControl { submittedProfile = nil; submittedOverrideRPM = nil }
     }
 
-    func applyProfile() async {
+    func applyProfile(_ requestedProfile: FanProfile? = nil) async {
         guard canApply else { return }
         isBusy = true
         defer { isBusy = false }
         do {
-            let value = try profile.validated()
+            let value = try (requestedProfile ?? profile).validated()
             guard !savingBlocked else { throw LibraryError.message("Profile storage needs recovery before changes can be saved. Export your edits first.") }
             try persistence.save(profiles)
             let reply = try await connection.send(.apply(value))
+            guard !sleeping, !shuttingDown, !Task.isCancelled else { return }
             consume(reply)
             if let failure = reply.error { throw LibraryError.message(failure) }
             if reply.mode == "preparing" {
@@ -338,11 +515,15 @@ import FanlineHardware
             activeProfile = value
             controlTitle = value.name
             message = "\(value.name) is now running."
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            if !sleeping && !shuttingDown && !Task.isCancelled { self.error = error.localizedDescription }
+        }
     }
 
     func setOverride(rpm: Double, duration: TimeInterval?) async {
         guard canApply else { return }
+        pendingActivation = nil
+        profileActivationStatus = nil
         isBusy = true
         defer { isBusy = false }
         do {
@@ -362,7 +543,15 @@ import FanlineHardware
         } catch { self.error = error.localizedDescription }
     }
 
-    @discardableResult func restoreAutomatic(showError: Bool = true) async -> Bool {
+    @discardableResult func restoreAutomatic(showError: Bool = true, cancelPending: Bool = true) async -> Bool {
+        if cancelPending {
+            pendingActivation = nil
+            profileActivationStatus = nil
+        }
+        if activationInFlight && isBusy {
+            restoreAfterActivation = true
+            return false
+        }
         guard helperConnected else { return false }
         isBusy = true
         defer { isBusy = false }
@@ -380,8 +569,12 @@ import FanlineHardware
     }
 
     func shutdown() async {
+        shuttingDown = true
+        await stopProfileActivationForLifecycle()
         polling?.cancel()
         polling = nil
+        servicePolling?.cancel()
+        servicePolling = nil
         persist()
         if activeProfile != nil || overrideRPM != nil || isPreparingControl || isRecoveringControl {
             _ = await restoreAutomatic(showError: false)

@@ -41,6 +41,7 @@ if [[ "$MODE" != "--preview" ]]; then
     codesign --force --options runtime --sign "$SIGN_IDENTITY" --identifier io.fanline.helper "$APP_BUNDLE/Contents/Library/HelperTools/FanlineHelper"
 fi
 
+cp Resources/PreviewBackdrop.png "$APP_BUNDLE/Contents/Resources/"
 if [[ -f Resources/AppIcon.icns ]]; then cp Resources/AppIcon.icns "$APP_BUNDLE/Contents/Resources/"; fi
 if [[ "$SIGN_IDENTITY" == "-" ]]; then
     echo "Ad-hoc signing: read-only UI works; the privileged service requires a real signing team."

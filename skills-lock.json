@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "skills": {
+    "emil-animations": {
+      "source": "HanryYu/personal_skill",
+      "sourceType": "github",
+      "skillPath": "emil-animations/SKILL.md",
+      "computedHash": "cf026cd75735649dcc4fce6c93b785e56bd253d8d0d3f05cf58a32187af6a9fd"
+    },
+    "emil-design-foundations": {
+      "source": "HanryYu/personal_skill",
+      "sourceType": "github",
+      "skillPath": "emil-design-foundations/SKILL.md",
+      "computedHash": "828307594652c9b6f0a9875dae62ef7f0ce9edf3bf23689b40248ded01db58b1"
+    },
+    "emil-engineering-vocabulary": {
+      "source": "HanryYu/personal_skill",
+      "sourceType": "github",
+      "skillPath": "emil-engineering-vocabulary/SKILL.md",
+      "computedHash": "8ecd251dfd290403eb75ba34bc2ee855870acf076cb7e52786a5760dfb07d1a3"
+    },
+    "emil-ui-polish": {
+      "source": "HanryYu/personal_skill",
+      "sourceType": "github",
+      "skillPath": "emil-ui-polish/SKILL.md",
+      "computedHash": "f39ed07fc97b1aab7f2b85131d3386f39a129055c80465357ac16b11b82e8e80"
+    },
+    "emil-ui-review": {
+      "source": "HanryYu/personal_skill",
+      "sourceType": "github",
+      "skillPath": "emil-ui-review/SKILL.md",
+      "computedHash": "7fdeef84f69a15fafee067538479c83fda2ea6b269ddb8a50fd97fac2969b7dc"
+    },
+    "emil-unslop-design": {
+      "source": "HanryYu/personal_skill",
+      "sourceType": "github",
+      "skillPath": "emil-unslop-design/SKILL.md",
+      "computedHash": "920f73ebb27166b1fe69fa49e49a06ac7a38b82afc0b30a641c5821758ca2881"
+    }
+  }
+}

@@ -328,6 +328,49 @@ final class FanlineAppTests: XCTestCase {
         XCTAssertEqual(Preferences.load(from: defaults), Preferences())
     }
 
+    func testLegacyPreferencesKeepExistingValuesWhenAddingVisibility() throws {
+        let legacy = Data(#"{"temperatureUnit":"Fahrenheit","menuBarDisplay":"Fan speed","monitoringInterval":10,"defaultDuration":3600}"#.utf8)
+        let preferences = try JSONDecoder().decode(Preferences.self, from: legacy)
+        XCTAssertEqual(preferences.appVisibility, .menuBarAndDock)
+        XCTAssertEqual(preferences.temperatureUnit, .fahrenheit)
+        XCTAssertEqual(preferences.menuBarDisplay, .speed)
+        XCTAssertEqual(preferences.monitoringInterval, 10)
+        XCTAssertEqual(preferences.defaultDuration, 3600)
+    }
+
+    func testVisibilityModesPersistAndExposeExpectedSurfaces() throws {
+        let suiteName = "FanlineVisibilityTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        for mode in AppVisibility.allCases {
+            var preferences = Preferences()
+            preferences.appVisibility = mode
+            preferences.temperatureUnit = .fahrenheit
+            preferences.save(to: defaults)
+            XCTAssertEqual(Preferences.load(from: defaults), preferences)
+        }
+        XCTAssertTrue(AppVisibility.menuBarAndDock.showsDock)
+        XCTAssertTrue(AppVisibility.menuBarAndDock.showsMenuBar)
+        XCTAssertFalse(AppVisibility.menuBarOnly.showsDock)
+        XCTAssertTrue(AppVisibility.menuBarOnly.showsMenuBar)
+        XCTAssertFalse(AppVisibility.hidden.showsDock)
+        XCTAssertFalse(AppVisibility.hidden.showsMenuBar)
+    }
+
+    func testReopenRestoresMainWindowWithoutChangingHiddenPreference() throws {
+        let fixture = try makeStore()
+        defer { removeTemporaryDirectory(fixture.directory); AppDelegate.store = nil }
+        fixture.store.preferences.appVisibility = .hidden
+        AppDelegate.store = fixture.store
+        let delegate = AppDelegate()
+        var openCount = 0
+        delegate.openMainWindow = { openCount += 1 }
+        XCTAssertFalse(delegate.applicationShouldTerminateAfterLastWindowClosed(NSApplication.shared))
+        XCTAssertFalse(delegate.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false))
+        XCTAssertEqual(openCount, 1)
+        XCTAssertEqual(fixture.store.preferences.appVisibility, .hidden)
+    }
+
     func testMainAndSettingsViewsRenderOffscreen() throws {
         // Keep this fixture aligned with the shipped visual profile.  Other
         // tests intentionally use small custom curves to exercise editing.
@@ -347,24 +390,26 @@ final class FanlineAppTests: XCTestCase {
             rootView: ZStack {
                 Color(nsColor: .windowBackgroundColor)
                 ContentView(store: fixture.store)
-            }.frame(width: 1_120, height: 740),
-            size: NSSize(width: 1_120, height: 740),
+            }.frame(width: MainWindowLayout.width, height: MainWindowLayout.height),
+            size: NSSize(width: MainWindowLayout.width, height: MainWindowLayout.height),
             to: renderDirectory.appendingPathComponent("render-main.png")
         )
-        let compactMainData = try renderPNG(
+        application.appearance = NSAppearance(named: .darkAqua)
+        let darkMainData = try renderPNG(
             rootView: ZStack {
                 Color(nsColor: .windowBackgroundColor)
                 ContentView(store: fixture.store)
-            }.frame(width: 900, height: 620),
-            size: NSSize(width: 900, height: 620),
-            to: renderDirectory.appendingPathComponent("render-main-compact.png")
+            }.frame(width: MainWindowLayout.width, height: MainWindowLayout.height),
+            size: NSSize(width: MainWindowLayout.width, height: MainWindowLayout.height),
+            to: renderDirectory.appendingPathComponent("render-main-dark.png")
         )
+        application.appearance = NSAppearance(named: .aqua)
         let settingsData = try renderPNG(
             rootView: ZStack {
                 Color(nsColor: .windowBackgroundColor)
                 SettingsView(store: fixture.store)
-            }.frame(width: 570, height: 540),
-            size: NSSize(width: 570, height: 540),
+            }.frame(width: SettingsWindowLayout.width, height: SettingsWindowLayout.height),
+            size: NSSize(width: SettingsWindowLayout.width, height: SettingsWindowLayout.height),
             styleMask: [.titled, .closable],
             to: renderDirectory.appendingPathComponent("render-settings.png")
         )
@@ -373,13 +418,13 @@ final class FanlineAppTests: XCTestCase {
             rootView: ZStack {
                 Color(nsColor: .windowBackgroundColor)
                 SettingsView(store: fixture.store)
-            }.frame(width: 570, height: 540),
-            size: NSSize(width: 570, height: 540),
+            }.frame(width: SettingsWindowLayout.width, height: SettingsWindowLayout.height),
+            size: NSSize(width: SettingsWindowLayout.width, height: SettingsWindowLayout.height),
             styleMask: [.titled, .closable],
             to: renderDirectory.appendingPathComponent("render-settings-control.png")
         )
         XCTAssertGreaterThan(mainData, 0)
-        XCTAssertGreaterThan(compactMainData, 0)
+        XCTAssertGreaterThan(darkMainData, 0)
         XCTAssertGreaterThan(settingsData, 0)
         XCTAssertGreaterThan(controlSettingsData, 0)
     }

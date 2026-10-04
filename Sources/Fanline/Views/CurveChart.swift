@@ -12,13 +12,28 @@ struct CurveChart: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let size = CGSize(width: max(1, geometry.size.width - 62), height: max(1, geometry.size.height - 64))
+            let size = CGSize(width: max(1, geometry.size.width - 72), height: max(1, geometry.size.height - 74))
             let transform = PlotTransform(size: size, temperatures: temperatureRange, maximumRPM: maximumRPM)
             ZStack(alignment: .topLeading) {
                 Text("Fan speed (RPM)").font(.caption).foregroundStyle(.secondary).offset(x: 0, y: 0)
                 ZStack(alignment: .topLeading) {
                     grid(transform)
                     curve(transform)
+                    if let point = store.selectedPoint {
+                        selectionGuides(for: point, in: transform)
+                        Circle()
+                            .fill(Color.accentColor.opacity(0.13))
+                            .frame(width: 31, height: 31)
+                            .position(transform.position(point))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        Circle()
+                            .stroke(Color.accentColor.opacity(0.36), lineWidth: 1)
+                            .frame(width: 23, height: 23)
+                            .position(transform.position(point))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                     ForEach(store.profile.points) { point in
                         let position = transform.position(point)
                         let selected = store.selectedPointID == point.id
@@ -43,26 +58,37 @@ struct CurveChart: View {
                     }
                     if let point = store.selectedPoint {
                         let position = transform.position(point)
-                        VStack(spacing: 2) {
-                            Text("\(store.preferences.temperatureUnit.display(point.temperature), specifier: "%.0f")\(store.preferences.temperatureUnit.symbol)")
-                            Text("\(Int(point.rpm).formatted()) RPM")
+                        let tooltipX = min(size.width - 72, max(72, position.x))
+                        let tooltipY = position.y < 64 ? position.y + 38 : position.y - 38
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 5) {
+                                Circle().fill(Color.accentColor).frame(width: 5, height: 5)
+                                Text("\(store.preferences.temperatureUnit.display(point.temperature), specifier: "%.0f")\(store.preferences.temperatureUnit.symbol)")
+                                    .foregroundStyle(.primary)
+                            }
+                            HStack(spacing: 4) {
+                                Text(Int(point.rpm).formatted()).foregroundStyle(.primary)
+                                Text("RPM").foregroundStyle(.secondary)
+                            }
                         }
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 11).padding(.vertical, 7)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(.quaternary))
-                        .position(x: min(size.width - 52, max(52, position.x)), y: max(28, position.y - 47))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                        .padding(.horizontal, 11).padding(.vertical, 8)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.primary.opacity(0.1), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 3)
+                        .fixedSize()
+                        .position(x: tooltipX, y: tooltipY)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                     }
                 }
                 .frame(width: size.width, height: size.height)
                 .coordinateSpace(name: "curvePlot")
-                .offset(x: 58, y: 26)
+                .offset(x: 64, y: 26)
                 Text("Temperature (\(store.preferences.temperatureUnit.symbol))")
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(width: size.width)
-                    .offset(x: 58, y: geometry.size.height - 12)
+                    .offset(x: 64, y: geometry.size.height - 12)
             }
         }
         .focusable().focused($focused).focusEffectDisabled()
@@ -82,23 +108,52 @@ struct CurveChart: View {
     }
 
     private func grid(_ transform: PlotTransform) -> some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(Array(stride(from: 0.0, through: maximumRPM, by: 1000)), id: \.self) { rpm in
+        let majorRPMs = Array(stride(from: 0.0, through: maximumRPM, by: 1000))
+        let minorRPMs = Array(stride(from: 500.0, through: maximumRPM, by: 1000))
+        let majorTemperatures = Array(stride(from: ceil(temperatureRange.lowerBound / 10) * 10, through: temperatureRange.upperBound, by: 10))
+        let minorTemperatures = Array(stride(from: ceil(temperatureRange.lowerBound / 5) * 5, through: temperatureRange.upperBound, by: 5))
+            .filter { Int($0.rounded()) % 10 != 0 }
+
+        return ZStack(alignment: .topLeading) {
+            ForEach(minorRPMs, id: \.self) { rpm in
                 let y = transform.position(CurvePoint(temperature: temperatureRange.lowerBound, rpm: rpm)).y
                 Path { path in path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: transform.size.width, y: y)) }
-                    .stroke(Color.primary.opacity(0.07), lineWidth: 1)
-                Text(Int(rpm).formatted()).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
-                    .frame(width: 48, alignment: .trailing).position(x: -30, y: y)
+                    .stroke(Color.primary.opacity(0.025), lineWidth: 1)
             }
-            ForEach(Array(stride(from: ceil(temperatureRange.lowerBound / 10) * 10, through: temperatureRange.upperBound, by: 10)), id: \.self) { temperature in
+            ForEach(majorRPMs, id: \.self) { rpm in
+                let y = transform.position(CurvePoint(temperature: temperatureRange.lowerBound, rpm: rpm)).y
+                Path { path in path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: transform.size.width, y: y)) }
+                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                Text(Int(rpm).formatted()).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                    .frame(width: 54, alignment: .trailing).position(x: -34, y: y)
+            }
+            ForEach(minorTemperatures, id: \.self) { temperature in
                 let x = transform.position(CurvePoint(temperature: temperature, rpm: 0)).x
                 Path { path in path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: transform.size.height)) }
-                    .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+                    .stroke(Color.primary.opacity(0.025), lineWidth: 1)
+            }
+            ForEach(majorTemperatures, id: \.self) { temperature in
+                let x = transform.position(CurvePoint(temperature: temperature, rpm: 0)).x
+                Path { path in path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: transform.size.height)) }
+                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
                 Text("\(store.preferences.temperatureUnit.display(temperature), specifier: "%.0f")")
                     .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
                     .position(x: x, y: transform.size.height + 17)
             }
         }.accessibilityHidden(true)
+    }
+
+    private func selectionGuides(for point: CurvePoint, in transform: PlotTransform) -> some View {
+        let position = transform.position(point)
+        return Path { path in
+            path.move(to: CGPoint(x: 0, y: position.y))
+            path.addLine(to: position)
+            path.move(to: position)
+            path.addLine(to: CGPoint(x: position.x, y: transform.size.height))
+        }
+        .stroke(Color.accentColor.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func curve(_ transform: PlotTransform) -> some View {
@@ -111,8 +166,13 @@ struct CurveChart: View {
                 path.addLine(to: CGPoint(x: last.x, y: transform.size.height))
                 path.addLine(to: CGPoint(x: first.x, y: transform.size.height))
                 path.closeSubpath()
-            }.fill(Color.accentColor.opacity(0.09))
-            Path { path in path.addLines(points) }.stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineJoin: .round))
+            }.fill(LinearGradient(
+                colors: [Color.accentColor.opacity(0.22), Color.accentColor.opacity(0.015)],
+                startPoint: .top,
+                endPoint: .bottom
+            ))
+            Path { path in path.addLines(points) }
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
         }.accessibilityHidden(true)
     }
 }

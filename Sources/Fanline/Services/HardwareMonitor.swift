@@ -1,8 +1,12 @@
 import Foundation
 import FanlineHardware
 
+protocol HardwareMonitoring: Sendable {
+    func snapshot() async throws -> HardwareSnapshot
+}
+
 /// SMC calls are synchronous and serialized off the main actor.
-actor HardwareMonitor {
+actor HardwareMonitor: HardwareMonitoring {
     private var reader: SMCReader?
     func snapshot() throws -> HardwareSnapshot {
         do {

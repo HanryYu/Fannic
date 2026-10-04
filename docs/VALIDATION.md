@@ -1,3 +1,26 @@
+> Current local delivery, 2026-10-04: the app and helper at `dist/Fanline.app` are ad-hoc signed, with no TeamIdentifier; the current keychain has zero valid code-signing identities. The registered helper is not running (launchctl: spawn failed, EX_CONFIG). Real fan control is **blocked**, regardless of historical control checks below. Direct profile selection, authorization continuation, cancellation and serialization now pass 9 simulated production-store checks, but no new physical fan-write validation has been performed. A properly signed app/helper and first-time macOS approval remain required.
+
+## 2026-10-04 local signing and hardware follow-up
+
+The current Mac17,2 host now has the user-authorized Apple Development signing identity migrated from ssh-mac. The matching Apple WWDR G3 intermediate was chain-validated and imported, with encrypted temporary transfer files removed on both machines. No local Xcode installation was required: this build used Command Line Tools and the installed macOS 26.5 SDK. Both application and helper use Team LVKMK8ZPGF; the installed bundle is `/Applications/Fanline.app`.
+
+The current helper is running with the expected team/identifier launch constraint. The live XPC check returned the actual single-fan inventory. A bounded 20-second override requested 2617 RPM, confirmed manual mode and target readback, then observed 2696 RPM after the fan started. Explicit restoration confirmed System Automatic and a clean unmanaged marker. This is a short hardware check, not sustained-control or sleep/wake qualification. Evidence: `work/signing-migration/control-check-settled.log`.
+
+Fixed a MainActor/XPC callback crash and supported controllers that explicitly lack Ftst. Only metadata `SmcNotFound (0x84)` permits a no-op handoff, and never after Ftst has been observed on the same handle. All other transport/readback failures remain errors. The protocol value is independently defined in [VirtualSMC's SMC header](https://github.com/acidanthera/VirtualSMC/blob/master/VirtualSMCSDK/AppleSmc.h). Pending automatic-recovery errors are now reported even when the prior mode was preparing.
+
+Strict signatures, Swift 6 typechecking, simulated background callbacks, a production-engine recovery-error smoke, and the C bridge regression passed. The C test replaces IOKit calls and never touches hardware:
+
+```sh
+clang -std=c11 -Wall -Wextra -Werror -I Sources/CSMC/include \
+  Tests/CSMCBridgeTests/FirmwareHandoffTests.c \
+  -framework IOKit -framework CoreFoundation -lpthread \
+  -o /tmp/fanline-firmware-handoff-tests
+/tmp/fanline-firmware-handoff-tests
+```
+
+XCTest remains unavailable in the local CLT environment. Native Computer Use capture still fails with ScreenCaptureKit -3811; this follow-up does not claim visual or mouse-interaction acceptance. The earlier release-host observations below describe a different machine and date.
+
+
 # Validation record
 
 Date: 2026-09-17. Development release: 0.1.0.

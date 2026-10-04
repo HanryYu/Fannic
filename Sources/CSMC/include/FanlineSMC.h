@@ -60,8 +60,10 @@ int32_t fanline_smc_set_speed(FanlineSMCHandle *handle, uint32_t fan_id, double 
 
 /// Enables or disables the Apple Silicon thermal-manager handoff. This is an
 /// Apple Silicon-only operation; non-arm64 callers receive unsupported
-/// control. The helper must release the handoff before returning to system
-/// automatic.
+/// control. An explicit key-info response that Ftst does not exist makes
+/// this a no-op; other read/write errors remain failures. The helper must
+/// verify per-fan mode and target independently and release an available
+/// handoff before returning to system automatic.
 int32_t fanline_smc_set_firmware_handoff(FanlineSMCHandle *handle, uint8_t enabled);
 
 const char *fanline_smc_error_string(int32_t code);

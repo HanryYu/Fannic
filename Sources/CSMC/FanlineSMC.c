@@ -40,13 +40,15 @@ enum {
     FANLINE_SMC_KEY_UNAVAILABLE = -5,
     FANLINE_SMC_NO_FANS = -6,
     FANLINE_SMC_INVALID_READING = -7,
-    FANLINE_SMC_UNSUPPORTED_CONTROL = -8
+    FANLINE_SMC_UNSUPPORTED_CONTROL = -8,
+    FANLINE_SMC_KEY_NOT_FOUND = -9
 };
 
 struct FanlineSMCHandle {
     io_connect_t connection;
     pthread_mutex_t lock;
     int mode_key_lower;
+    int firmware_handoff_seen;
 };
 
 /* The following HID event entry points are exported by IOKit but are not
@@ -135,6 +137,11 @@ static int smc_read(FanlineSMCHandle *handle,
     if (smc_call(handle, input, output) != FANLINE_SMC_OK) {
         return FANLINE_SMC_TRANSPORT_FAILED;
     }
+    /* SmcNotFound is a capability result only at the key-info stage.
+     * A failure after a key was found must not be treated as absence. */
+    if (output[SMC_RESULT_OFFSET] == 0x84) {
+        return FANLINE_SMC_KEY_NOT_FOUND;
+    }
     if (output[SMC_RESULT_OFFSET] != 0) {
         return FANLINE_SMC_TRANSPORT_FAILED;
     }
@@ -143,6 +150,9 @@ static int smc_read(FanlineSMCHandle *handle,
     uint32_t type = get_native_u32(output, SMC_KEY_INFO_TYPE_OFFSET);
     if (size == 0 || size > 32) {
         return FANLINE_SMC_KEY_UNAVAILABLE;
+    }
+    if (memcmp(key, "Ftst", 4) == 0) {
+        handle->firmware_handoff_seen = 1;
     }
 
     memset(input, 0, sizeof(input));
@@ -758,6 +768,12 @@ static int set_firmware_handoff_locked(FanlineSMCHandle *handle, uint8_t enabled
     uint32_t size = 0;
     char type[5] = {0};
     int result = smc_read(handle, "Ftst", bytes, &size, type);
+    /* Some Apple Silicon controllers expose F%dmd/F%dTg without Ftst.
+     * Only an explicit absent-key response makes handoff a no-op. The
+     * helper still verifies every manual target and automatic recovery. */
+    if (result == FANLINE_SMC_KEY_NOT_FOUND && !handle->firmware_handoff_seen) {
+        return FANLINE_SMC_OK;
+    }
     if (result != FANLINE_SMC_OK || size < 1) {
         return result == FANLINE_SMC_OK ? FANLINE_SMC_UNSUPPORTED_CONTROL : result;
     }
@@ -932,6 +948,7 @@ const char *fanline_smc_error_string(int32_t code) {
         case FANLINE_SMC_NO_FANS: return "no readable fans";
         case FANLINE_SMC_INVALID_READING: return "invalid SMC reading";
         case FANLINE_SMC_UNSUPPORTED_CONTROL: return "fan control is unsupported on this model or OS";
+        case FANLINE_SMC_KEY_NOT_FOUND: return "AppleSMC key does not exist on this controller";
         default: return "unknown AppleSMC error";
     }
 }

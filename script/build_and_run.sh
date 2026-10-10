@@ -6,6 +6,31 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/Fannic.app"
 BUILD_CONFIGURATION="${FANLINE_CONFIGURATION:-release}"
 SIGN_IDENTITY="${FANLINE_SIGN_IDENTITY:-}"
+
+# Newer SDKs declare @State as a macro whose compiler plugin ships with Xcode
+# only. Without the plugin, use the newest installed SDK that still builds.
+sdk_needs_swiftui_macros() {
+    grep -qs 'StateMacro' "$1"/System/Library/Frameworks/SwiftUICore.framework/Modules/SwiftUICore.swiftmodule/*-macos.swiftinterface
+}
+if [[ -z "${FANLINE_SDK:-}" ]]; then
+    DEVELOPER_PATH="$(xcode-select -p 2>/dev/null || true)"
+    DEFAULT_SDK="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+    if [[ -n "$DEFAULT_SDK" ]] && sdk_needs_swiftui_macros "$DEFAULT_SDK" \
+        && ! ls "$DEVELOPER_PATH"/usr/lib/swift/host/plugins/libSwiftUIMacros* \
+                "$DEVELOPER_PATH"/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins/libSwiftUIMacros* >/dev/null 2>&1; then
+        while IFS= read -r candidate; do
+            if [[ ! -L "$candidate" ]] && ! sdk_needs_swiftui_macros "$candidate"; then
+                FANLINE_SDK="$candidate"
+                break
+            fi
+        done < <(ls -d "$DEVELOPER_PATH"/SDKs/MacOSX[0-9]*.sdk 2>/dev/null | sort -Vr)
+        if [[ -z "${FANLINE_SDK:-}" ]]; then
+            echo "The selected developer tools cannot build SwiftUI against $DEFAULT_SDK. Install Xcode, or set FANLINE_SDK to an older macOS SDK." >&2
+            exit 1
+        fi
+        echo "SwiftUI macro plugin not found; building against $FANLINE_SDK" >&2
+    fi
+fi
 SWIFT_SDK_ARGS=()
 if [[ -n "${FANLINE_SDK:-}" ]]; then SWIFT_SDK_ARGS=(--sdk "$FANLINE_SDK"); fi
 if [[ -z "$SIGN_IDENTITY" ]]; then

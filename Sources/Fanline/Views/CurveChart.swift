@@ -4,22 +4,40 @@ import FanlineCore
 struct CurveChart: View {
     @Bindable var store: AppStore
     @FocusState private var focused: Bool
+    @State private var hoveredPointID: UUID?
+    @State private var draggingPointID: UUID?
+    @State private var insertionError: String?
 
-    private var temperatureRange: ClosedRange<Double> {
-        min(30, (store.profile.points.first?.temperature ?? 35) - 5)...max(100, store.profile.points.last?.temperature ?? 95)
+    private var highlightedPoint: CurvePoint? {
+        let id = draggingPointID ?? hoveredPointID ?? (focused ? store.selectedPointID : nil)
+        return store.profile.points.first { $0.id == id }
     }
-    private var maximumRPM: Double { ceil(store.speedLimit / 1000) * 1000 }
+
+    // Keep axes steady while dragging; both editing modes use the same domain.
+    private let temperatureRange: ClosedRange<Double> = 20...110
+    private let maximumRPM: Double = 10_000
 
     var body: some View {
         GeometryReader { geometry in
             let size = CGSize(width: max(1, geometry.size.width - 72), height: max(1, geometry.size.height - 74))
             let transform = PlotTransform(size: size, temperatures: temperatureRange, maximumRPM: maximumRPM)
             ZStack(alignment: .topLeading) {
-                Text("Fan speed (RPM)").font(.caption).foregroundStyle(.secondary).offset(x: 0, y: 0)
+                Text(L10n.tr("Fan speed (RPM)")).font(.caption).foregroundStyle(.secondary).offset(x: 0, y: 0)
                 ZStack(alignment: .topLeading) {
+                    Rectangle()
+                        .fill(.clear)
+                        .contentShape(Rectangle())
+                        .gesture(SpatialTapGesture(count: 2, coordinateSpace: .named("curvePlot"))
+                            .exclusively(before: SpatialTapGesture(count: 1))
+                            .onEnded { value in
+                                switch value {
+                                case .first(let tap): addPoint(at: tap.location, using: transform)
+                                case .second: focused = false; insertionError = nil
+                                }
+                            })
                     grid(transform)
                     curve(transform)
-                    if let point = store.selectedPoint {
+                    if let point = highlightedPoint {
                         selectionGuides(for: point, in: transform)
                         Circle()
                             .fill(Color.accentColor.opacity(0.13))
@@ -36,7 +54,7 @@ struct CurveChart: View {
                     }
                     ForEach(store.profile.points) { point in
                         let position = transform.position(point)
-                        let selected = store.selectedPointID == point.id
+                        let selected = highlightedPoint?.id == point.id
                         Circle()
                             .fill(Color.accentColor)
                             .frame(width: selected ? 16 : 11, height: selected ? 16 : 11)
@@ -44,19 +62,30 @@ struct CurveChart: View {
                             .padding(9)
                             .contentShape(Circle())
                             .position(position)
-                            .onTapGesture { store.selectedPointID = point.id; focused = true }
+                            .onTapGesture { store.selectedPointID = point.id; focused = true; insertionError = nil }
+                            .onHover { inside in
+                                if inside { hoveredPointID = point.id }
+                                else if hoveredPointID == point.id { hoveredPointID = nil }
+                            }
+                            .contextMenu {
+                                Button(L10n.tr("Delete point"), role: .destructive) { removePoint(point.id) }
+                                    .disabled(store.profile.points.count <= 2)
+                            }
                             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("curvePlot"))
                                 .onChanged { value in
                                     focused = true
+                                    draggingPointID = point.id
+                                    insertionError = nil
                                     store.movePoint(point.id, temperature: transform.temperature(value.location.x), rpm: transform.rpm(value.location.y))
                                 }
-                                .onEnded { _ in store.persist() })
+                                .onEnded { _ in draggingPointID = nil; store.persist() })
                             .accessibilityElement()
-                            .accessibilityLabel("Curve point, \(Int(point.temperature)) degrees Celsius, \(Int(point.rpm)) RPM")
+                            .accessibilityLabel(L10n.tr("Curve point, %d degrees Celsius, %d RPM", Int(point.temperature), Int(point.rpm)))
                             .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { store.selectedPointID = point.id }
+                            .accessibilityAction { store.selectedPointID = point.id; focused = true }
+                            .accessibilityAction(named: Text(L10n.tr("Delete point"))) { removePoint(point.id) }
                     }
-                    if let point = store.selectedPoint {
+                    if let point = highlightedPoint {
                         let position = transform.position(point)
                         let tooltipX = min(size.width - 72, max(72, position.x))
                         let tooltipY = position.y < 64 ? position.y + 38 : position.y - 38
@@ -68,7 +97,7 @@ struct CurveChart: View {
                             }
                             HStack(spacing: 4) {
                                 Text(Int(point.rpm).formatted()).foregroundStyle(.primary)
-                                Text("RPM").foregroundStyle(.secondary)
+                                Text(L10n.tr("RPM")).foregroundStyle(.secondary)
                             }
                         }
                         .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
@@ -85,13 +114,32 @@ struct CurveChart: View {
                 .frame(width: size.width, height: size.height)
                 .coordinateSpace(name: "curvePlot")
                 .offset(x: 64, y: 26)
-                Text("Temperature (\(store.preferences.temperatureUnit.symbol))")
+                Text(L10n.tr("Temperature (%@)", store.preferences.temperatureUnit.symbol as NSString))
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(width: size.width)
                     .offset(x: 64, y: geometry.size.height - 12)
             }
         }
+        .overlay(alignment: .topTrailing) {
+            if let insertionError {
+                Text(insertionError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .padding(8)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                    .allowsHitTesting(false)
+            }
+        }
         .focusable().focused($focused).focusEffectDisabled()
+        .onChange(of: store.selectedProfileID) { _, _ in
+            hoveredPointID = nil
+            draggingPointID = nil
+            insertionError = nil
+            focused = false
+        }
+        .onDeleteCommand {
+            if let point = store.selectedPoint { removePoint(point.id) }
+        }
         .onMoveCommand { direction in
             guard let point = store.selectedPoint else { return }
             var temperature = point.temperature
@@ -105,6 +153,36 @@ struct CurveChart: View {
             }
             store.movePoint(point.id, temperature: temperature, rpm: rpm, save: true)
         }
+    }
+
+    private func addPoint(at location: CGPoint, using transform: PlotTransform) {
+        guard store.profile.points.count < 12 else {
+            insertionError = L10n.tr("A curve can contain up to 12 points.")
+            return
+        }
+        let temperature = min(110, max(20, transform.temperature(location.x).rounded()))
+        guard !store.profile.points.contains(where: { abs($0.temperature - temperature) < 1 }) else {
+            insertionError = L10n.tr("Choose a different temperature for the new point.")
+            return
+        }
+        let lower = store.profile.points.last(where: { $0.temperature < temperature })?.rpm ?? 0
+        let upper = store.profile.points.first(where: { $0.temperature > temperature })?.rpm ?? 10_000
+        let rpm = min(upper, max(lower, (transform.rpm(location.y) / 50).rounded() * 50))
+        do {
+            let id = try store.insertPoint(temperature: temperature, rpm: rpm)
+            store.selectedPointID = id
+            focused = true
+            insertionError = nil
+        } catch { insertionError = error.localizedDescription }
+    }
+
+    private func removePoint(_ id: UUID) {
+        guard store.profile.points.count > 2 else { return }
+        do {
+            try store.removePoint(id: id)
+            if hoveredPointID == id { hoveredPointID = nil }
+            insertionError = nil
+        } catch { insertionError = error.localizedDescription }
     }
 
     private func grid(_ transform: PlotTransform) -> some View {
@@ -140,7 +218,7 @@ struct CurveChart: View {
                     .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
                     .position(x: x, y: transform.size.height + 17)
             }
-        }.accessibilityHidden(true)
+        }.accessibilityHidden(true).allowsHitTesting(false)
     }
 
     private func selectionGuides(for point: CurvePoint, in transform: PlotTransform) -> some View {
@@ -173,7 +251,7 @@ struct CurveChart: View {
             ))
             Path { path in path.addLines(points) }
                 .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-        }.accessibilityHidden(true)
+        }.accessibilityHidden(true).allowsHitTesting(false)
     }
 }
 
@@ -203,6 +281,6 @@ struct CurveThumbnail: View {
             ForEach(Array(points.enumerated()), id: \.offset) { _, point in
                 Circle().fill(selected ? Color.accentColor : .secondary).frame(width: 4.5, height: 4.5).position(point)
             }
-        }.accessibilityHidden(true)
+        }.accessibilityHidden(true).allowsHitTesting(false)
     }
 }

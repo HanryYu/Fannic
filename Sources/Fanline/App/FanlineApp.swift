@@ -1,35 +1,37 @@
 import SwiftUI
 import Observation
+import FanlineCore
 
 @main struct FanlineApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store: AppStore
 
     init() {
+        Localization.shared.language = Preferences.load().language
         let model = AppStore()
         _store = State(initialValue: model)
         AppDelegate.store = model
     }
 
     var body: some Scene {
-        WindowGroup("Fanline", id: "main") { MainWindowContent(store: store, delegate: delegate) }
+        WindowGroup("Fannic", id: "main") { MainWindowContent(store: store, delegate: delegate) }
             .defaultSize(width: MainWindowLayout.width, height: MainWindowLayout.height)
             .windowResizability(.contentSize)
             .windowToolbarStyle(.unifiedCompact)
             .commands {
                 CommandGroup(replacing: .newItem) {
-                    Button("New Profile") { ProfileEditCommit.send(for: store); store.createProfile() }.keyboardShortcut("n")
-                    Button("Duplicate Profile") { ProfileEditCommit.send(for: store); store.createProfile(duplicating: true) }.keyboardShortcut("d", modifiers: [.command, .shift])
+                    Button(L10n.tr("New Profile")) { guard ProfileEditCommit.send(for: store) else { return }; store.createProfile() }.keyboardShortcut("n")
+                    Button(L10n.tr("Duplicate Profile")) { guard ProfileEditCommit.send(for: store) else { return }; store.createProfile(duplicating: true) }.keyboardShortcut("d", modifiers: [.command, .shift])
                     Divider()
-                    Button("Import Profiles…") { ProfileEditCommit.send(for: store); store.importProfiles() }.keyboardShortcut("o")
-                    Button("Export Profiles…") { ProfileEditCommit.send(for: store); store.exportProfiles() }.keyboardShortcut("e", modifiers: [.command, .shift])
+                    Button(L10n.tr("Import Profiles…")) { guard ProfileEditCommit.send(for: store) else { return }; store.importProfiles() }.keyboardShortcut("o")
+                    Button(L10n.tr("Export Profiles…")) { guard ProfileEditCommit.send(for: store) else { return }; store.exportProfiles() }.keyboardShortcut("e", modifiers: [.command, .shift])
                 }
-                CommandMenu("Control") {
-                    Button("Activate Profile") { ProfileEditCommit.send(for: store); store.requestProfileActivation(store.selectedProfileID) }.keyboardShortcut(.return, modifiers: .command)
-                    Button("System Automatic") { Task { await store.restoreAutomatic() } }.keyboardShortcut("a", modifiers: [.command, .shift]).disabled(!store.helperConnected)
+                CommandMenu(L10n.tr("Control")) {
+                    Button(L10n.tr("Activate Profile")) { guard ProfileEditCommit.send(for: store) else { return }; store.requestProfileActivation(store.selectedProfileID) }.keyboardShortcut(.return, modifiers: .command)
+                    Button(L10n.tr("System Automatic")) { Task { await store.restoreAutomatic() } }.keyboardShortcut("a", modifiers: [.command, .shift]).disabled(!store.helperConnected)
                 }
             }
-        Settings { SettingsView(store: store) }
+        Settings { SettingsView(store: store).environment(\.locale, store.preferences.language.locale) }
         MenuBarExtra(isInserted: Binding(
             get: { store.preferences.appVisibility.showsMenuBar },
             set: { inserted in
@@ -37,9 +39,12 @@ import Observation
                 else if !store.preferences.appVisibility.showsMenuBar { store.preferences.appVisibility = .menuBarOnly }
             }
         )) {
-            MenuBarView(store: store)
+            MenuBarView(store: store).environment(\.locale, store.preferences.language.locale)
         } label: {
-            Image(systemName: "fan")
+            Image(nsImage: MenuBarFanIcon.image)
+                .renderingMode(.template)
+                .frame(width: 18, height: 18)
+                .accessibilityLabel("Fannic")
             if !store.menuBarText.isEmpty { Text(store.menuBarText) }
         }.menuBarExtraStyle(.menu)
     }
@@ -98,6 +103,7 @@ private struct MainWindowContent: View {
 
     var body: some View {
         ContentView(store: store)
+            .environment(\.locale, store.preferences.language.locale)
             .background(MainWindowReference(delegate: delegate))
             .onAppear { delegate.openMainWindow = { openWindow(id: "main") } }
     }

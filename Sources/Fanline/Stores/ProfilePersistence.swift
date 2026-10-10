@@ -23,13 +23,13 @@ struct ProfilePersistence {
         catch {
             let backup = url.deletingLastPathComponent().appendingPathComponent("profiles-recovery-\(UUID().uuidString).json")
             do { try FileManager.default.copyItem(at: url, to: backup) }
-            catch { throw LibraryError.preservationFailure("Profile loading and recovery backup both failed. \(error.localizedDescription)") }
-            throw LibraryError.message("Your original file was copied to \(backup.lastPathComponent). \(error.localizedDescription)")
+            catch { throw LibraryError.preservationFailure(L10n.tr("Profile loading and recovery backup both failed. %@", error.localizedDescription)) }
+            throw LibraryError.message(L10n.tr("Your original file was copied to %@. %@", backup.lastPathComponent, error.localizedDescription))
         }
     }
 
     func decode(_ data: Data) throws -> [FanProfile] {
-        guard data.count <= 1_048_576 else { throw LibraryError.message("Profile files must be smaller than 1 MB.") }
+        guard data.count <= 1_048_576 else { throw LibraryError.message(L10n.tr("Profile files must be smaller than 1 MB.")) }
         return try ProfileDocument.decode(data).profiles
     }
 

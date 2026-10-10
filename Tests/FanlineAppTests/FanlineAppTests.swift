@@ -32,7 +32,7 @@ final class FanlineAppTests: XCTestCase {
             controlAvailability: controlAvailability,
             controlReason: controlAvailability == "available"
                 ? nil
-                : "Fanline hardware access is read-only; control requires the authorized helper.",
+                : "Fannic hardware access is read-only; control requires the authorized helper.",
             mode: controlAvailability == "available" ? "manual" : "automatic"
         )
     }
@@ -190,6 +190,187 @@ final class FanlineAppTests: XCTestCase {
         XCTAssertEqual(store.profile.points.count, 2)
         store.removePoint()
         XCTAssertEqual(store.profile.points.count, 2)
+    }
+
+    func testExplicitPointEditsRejectInvalidValuesWithoutClampingAndUsePointID() throws {
+        let firstID = UUID()
+        let insertedID: UUID
+        let profile = FanProfile(name: "Office", points: [
+            CurvePoint(id: firstID, temperature: 20, rpm: 1_000),
+            CurvePoint(temperature: 50, rpm: 2_000),
+            CurvePoint(temperature: 80, rpm: 5_000)
+        ])
+        let fixture = try makeStore(profiles: [profile])
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+
+        insertedID = try store.insertPoint(temperature: 60, rpm: 2_500)
+        XCTAssertEqual(store.profile.points.first(where: { $0.id == insertedID })?.temperature, 60)
+        let beforeInvalidUpdate = store.profile
+        XCTAssertThrowsError(try store.updatePoint(id: insertedID, temperature: 120, rpm: 3_000))
+        XCTAssertEqual(store.profile, beforeInvalidUpdate)
+        XCTAssertNil(store.error, "Inline table validation must not set the global alert.")
+
+        try store.updatePoint(id: insertedID, temperature: 65, rpm: 3_000)
+        store.selectedPointID = firstID
+        try store.removePoint(id: insertedID)
+        XCTAssertNil(store.profile.points.first(where: { $0.id == insertedID }))
+        XCTAssertEqual(store.selectedPointID, firstID)
+        XCTAssertEqual(try fixture.persistence.load(), store.profiles)
+    }
+
+    func testMovePointPreservesSubDegreeTemperatureForRPMStepsAndNarrowIntervals() throws {
+        let middleID = UUID()
+        let middleTemperature = 50.4
+        let profile = FanProfile(name: "Fine curve", points: [
+            CurvePoint(temperature: 50, rpm: 1_000),
+            CurvePoint(id: middleID, temperature: middleTemperature, rpm: 2_000),
+            CurvePoint(temperature: 50.8, rpm: 3_000)
+        ])
+        let fixture = try makeStore(profiles: [profile])
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+
+        store.movePoint(middleID, temperature: middleTemperature, rpm: 2_600)
+        XCTAssertEqual(store.profile.points[1].temperature, middleTemperature)
+        XCTAssertEqual(store.profile.points[1].rpm, 2_600)
+
+        store.movePoint(middleID, temperature: 60, rpm: 2_800)
+        XCTAssertEqual(store.profile.points[1].temperature, middleTemperature)
+        XCTAssertEqual(store.profile.points[1].rpm, 2_800)
+        XCTAssertNoThrow(try store.profile.validated())
+    }
+
+    func testCurveTableDraftUsesFahrenheitAndRetainsInvalidInputUntilCorrected() throws {
+        let middleID = UUID()
+        let profile = FanProfile(name: "Office", points: [
+            CurvePoint(temperature: 20, rpm: 1_000),
+            CurvePoint(id: middleID, temperature: 50.5, rpm: 2_000),
+            CurvePoint(temperature: 80, rpm: 5_000)
+        ])
+        var preferences = Preferences()
+        preferences.temperatureUnit = .fahrenheit
+        let fixture = try makeStore(profiles: [profile], preferences: preferences)
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+        let draft = CurveTableDraft()
+        draft.synchronize(with: store)
+        XCTAssertEqual(draft.row(id: middleID)?.temperatureText, "122.9")
+
+        draft.setTemperature("250", for: middleID)
+        XCTAssertFalse(draft.commit(in: store))
+        XCTAssertEqual(store.profile, profile)
+        XCTAssertEqual(draft.row(id: middleID)?.temperatureText, "250")
+        XCTAssertNotNil(draft.row(id: middleID)?.temperatureError)
+        XCTAssertNil(store.error)
+
+        draft.setTemperature("149", for: middleID)
+        draft.setRPM("2,500", for: middleID)
+        XCTAssertFalse(draft.commit(in: store), "The parser must reject trailing or grouping text instead of accepting a numeric prefix.")
+        XCTAssertEqual(store.profile, profile)
+        draft.setRPM("2500", for: middleID)
+        XCTAssertTrue(draft.commit(in: store))
+        XCTAssertEqual(store.profile.points[1].temperature, 65, accuracy: 0.000_001)
+        XCTAssertEqual(store.profile.points[1].rpm, 2_500)
+    }
+
+    func testCurveTableDraftPreservesFractionalTemperatureOnRPMOnlyEdit() throws {
+        let middleID = UUID()
+        let profile = FanProfile(name: "Office", points: [
+            CurvePoint(temperature: 20, rpm: 1_000),
+            CurvePoint(id: middleID, temperature: 50.5, rpm: 2_000),
+            CurvePoint(temperature: 80, rpm: 5_000)
+        ])
+        let fixture = try makeStore(profiles: [profile])
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+        let draft = CurveTableDraft()
+        draft.synchronize(with: store)
+        draft.setRPM("2250", for: middleID)
+
+        XCTAssertTrue(draft.commit(in: store))
+        XCTAssertEqual(store.profile.points[1].temperature, 50.5)
+        XCTAssertEqual(store.profile.points[1].rpm, 2_250)
+    }
+
+    func testCurveTableNewPointValidationStaysOnThePendingRow() throws {
+        let profile = FanProfile(name: "Office", points: [
+            CurvePoint(temperature: 20, rpm: 1_000),
+            CurvePoint(temperature: 50, rpm: 2_000),
+            CurvePoint(temperature: 80, rpm: 5_000)
+        ])
+        let fixture = try makeStore(profiles: [profile])
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+        let draft = CurveTableDraft()
+        draft.synchronize(with: store)
+        draft.beginAdding()
+        draft.setNewTemperature("60")
+        draft.setNewRPM("6000")
+
+        XCTAssertFalse(draft.commit(in: store))
+        XCTAssertNil(draft.row(id: profile.points[2].id)?.rpmError)
+        XCTAssertNotNil(draft.newPoint?.rpmError)
+        XCTAssertEqual(store.profile, profile)
+
+        draft.setNewRPM("2500")
+        XCTAssertTrue(draft.commit(in: store))
+        XCTAssertEqual(store.profile.points.map(\.temperature), [20, 50, 60, 80])
+        XCTAssertEqual(store.profile.points[2].rpm, 2_500)
+    }
+
+    func testCurveTableBlankConfirmationAndPartialRowKeepInputSafe() throws {
+        let fixture = try makeStore()
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let draft = CurveTableDraft()
+        draft.synchronize(with: fixture.store)
+        draft.beginAdding()
+        XCTAssertFalse(draft.commit(in: fixture.store, discardEmptyNewPoint: false))
+        XCTAssertNotNil(draft.newPoint?.temperatureError)
+        XCTAssertTrue(draft.commit(in: fixture.store))
+        XCTAssertNil(draft.newPoint)
+        draft.beginAdding()
+        draft.setNewTemperature("60")
+        XCTAssertFalse(draft.commit(in: fixture.store))
+        XCTAssertEqual(draft.newPoint?.temperatureText, "60")
+        XCTAssertNotNil(draft.newPoint?.rpmError)
+        XCTAssertEqual(fixture.store.profile.points.count, 3)
+    }
+
+    func testCurveTableReloadsGraphEditsAndRejectsTrailingText() throws {
+        let fixture = try makeStore()
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+        let id = store.profile.points[1].id
+        let draft = CurveTableDraft()
+        draft.synchronize(with: store)
+        draft.setRPM("2500abc", for: id)
+        XCTAssertFalse(draft.commit(in: store))
+        XCTAssertEqual(store.profile.points[1].rpm, 2000)
+        draft.setRPM("2500", for: id)
+        XCTAssertTrue(draft.commit(in: store))
+        store.movePoint(id, temperature: 55, rpm: 2600, save: true)
+        draft.synchronize(with: store)
+        XCTAssertEqual(draft.row(id: id)?.temperatureText, "55")
+        XCTAssertEqual(draft.row(id: id)?.rpmText, "2600")
+    }
+
+    func testCurveTableCapturedDraftCannotWriteIntoAnotherProfile() throws {
+        let old = makeProfile(name: "First")
+        let next = makeProfile(name: "Second")
+        let fixture = try makeStore(profiles: [old, next])
+        defer { removeTemporaryDirectory(fixture.directory) }
+        let store = fixture.store
+        let draft = CurveTableDraft()
+        draft.synchronize(with: store)
+        draft.setRPM("2500", for: old.points[1].id)
+        store.select(next.id)
+        XCTAssertTrue(draft.commit(in: store))
+        XCTAssertEqual(store.profile, next)
+        XCTAssertEqual(store.profiles[0].points[1].rpm, 2500)
+        draft.synchronize(with: store)
+        XCTAssertEqual(draft.profileID, next.id)
+        XCTAssertEqual(draft.rows.map(\.id), next.points.map(\.id))
     }
 
     func testProfilePersistenceEncodesAndDecodesVersionedImportData() throws {

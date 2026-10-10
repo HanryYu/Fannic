@@ -1,47 +1,59 @@
 import SwiftUI
+import FanlineCore
 
 struct MenuBarView: View {
     @Bindable var store: AppStore
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     var speeds: [Int] {
-        let maximum = Int(store.snapshot?.fans.map(\.maxRPM).min() ?? 6000)
-        let minimum = Int(store.snapshot?.fans.map(\.minRPM).max() ?? 1200)
-        return Array(Set(([minimum, 2000, 3000, 4000, 5000, maximum]).filter { $0 >= minimum && $0 <= maximum })).sorted()
+        TemporarySpeedPresetModel.resolvedValues(
+            configured: store.preferences.temporarySpeedPresets,
+            hardwareRange: TemporarySpeedInput.limits(for: store.snapshot?.fans ?? [])
+        )
     }
     var body: some View {
-        Text(store.controlTitle)
-        if let until = store.overrideUntil { Text("Automatic at \(until.formatted(date: .omitted, time: .shortened))") }
-        Text("Temperature: \(store.currentTemperature)")
+        Text(store.menuControlTitle)
+        if let until = store.overrideUntil {
+            Text(L10n.tr("Automatic at %@", until.formatted(date: .omitted, time: .shortened) as NSString))
+        }
+        Text(L10n.tr("Temperature: %@", store.currentTemperature as NSString))
+        Text(L10n.tr("Fan speed: %@", store.currentFanSpeed as NSString))
         Divider()
-        Button("System Automatic") { Task { await store.restoreAutomatic() } }
+        Button(L10n.tr("System Automatic")) { Task { await store.restoreAutomatic() } }
             .disabled(!store.helperConnected || store.isBusy)
-        Menu("Curve profiles") {
+        Menu(L10n.tr("Curve profiles")) {
             ForEach(store.profiles) { profile in
                 Button(String(profile.name.prefix(28))) {
-                    ProfileEditCommit.send(for: store)
+                    guard ProfileEditCommit.send(for: store) else { return }
                     store.requestProfileActivation(profile.id)
                 }
             }
         }
-        Section("Temporary speed") {
+        Section(L10n.tr("Temporary speed")) {
             ForEach(speeds, id: \.self) { speed in
-                Menu("\(speed.formatted()) RPM") {
+                Menu(L10n.tr("%@ RPM", speed.formatted() as NSString)) {
                     ForEach([300.0, 900, 1800, 3600], id: \.self) { duration in
                         Button { Task { await store.setOverride(rpm: Double(speed), duration: duration) } } label: {
-                            if duration == store.preferences.defaultDuration {
-                                Label(duration == 3600 ? "1 hour" : "\(Int(duration / 60)) minutes", systemImage: "star")
-                            } else { Text(duration == 3600 ? "1 hour" : "\(Int(duration / 60)) minutes") }
+                            Text(duration == 3600
+                                 ? L10n.tr("1 hour")
+                                 : L10n.tr("%d minutes", Int(duration / 60)))
                         }
                     }
                     Divider()
-                    Button("Until stopped") { Task { await store.setOverride(rpm: Double(speed), duration: nil) } }
+                    Button(L10n.tr("Until stopped")) { Task { await store.setOverride(rpm: Double(speed), duration: nil) } }
                 }
             }
         }.disabled(!store.canApply)
         Divider()
-        Button("Open Fanline") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
-        SettingsLink { Text("Settings…") }
+        Button(L10n.tr("Open Fanline")) { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
+        Button(L10n.tr("Settings…")) {
+            // Let the status menu dismiss before presenting and activating the window.
+            DispatchQueue.main.async {
+                openSettings()
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
         Divider()
-        Button("Quit Fanline") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        Button(L10n.tr("Quit Fanline")) { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }

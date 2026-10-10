@@ -1,4 +1,5 @@
 import Foundation
+import FanlineCore
 import FanlineHardware
 
 protocol HardwareMonitoring: Sendable {
@@ -11,7 +12,7 @@ actor HardwareMonitor: HardwareMonitoring {
     func snapshot() throws -> HardwareSnapshot {
         do {
             if reader == nil { reader = try SMCReader() }
-            guard let reader else { throw LibraryError.message("Hardware reader is unavailable.") }
+            guard let reader else { throw LibraryError.message(L10n.tr("Hardware reader is unavailable.")) }
             return try reader.snapshot()
         } catch { reader = nil; throw error }
     }

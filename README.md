@@ -1,10 +1,10 @@
-# Fanline
+# Fannic
 
 A native macOS fan utility built around **temperature curves**, with precise point editing and short-lived menu-bar overrides.
 
 SwiftUI · Swift 6 · IOKit · signed XPC helper · no third-party packages
 
-![Fanline curve editor with an injected read-only test fixture](docs/images/main.png)
+![Fannic curve editor with an injected read-only test fixture](docs/images/main.png)
 
 The image is rendered from the native views with test telemetry. Live readings come from hardware; missing values are never replaced with this fixture.
 
@@ -14,8 +14,9 @@ The image is rendered from the native views with test telemetry. Live readings c
 - Temperature/RPM editing by dragging, arrow keys, or precise numeric inputs. Piecewise-linear interpolation and monotonic validation keep curves predictable.
 - System Automatic, a running curve, or a temporary fixed speed. **Fixed RPM…** opens an editor for speed and duration with shared hardware-range validation. The menu bar asks for speed first, then 5/15/30/60 minutes or **Until stopped**.
 - A resizable curve editor, starting at 960 × 640, with a visible **Settings** button, also accessible from the menu bar and **⌘,**: login launch, app visibility, menu-bar content, Celsius/Fahrenheit, refresh interval, preferred override duration, and control-service authorization.
-- A compact 570 × 540 Settings window contains General, Display, Control, and About panels. Display settings include a live menu-bar preview. The editor keeps point selection and numeric inputs directly beneath the chart, with a persistent action area and light/dark appearance. Sensor details and hardware limits are available from the chart’s information button.
-- Choose menu bar and Dock, menu bar only, or hide both in **Settings → Display**. Visibility changes take effect immediately and are saved. When both are hidden, reopen Fanline from Finder or Spotlight to return to the editor and Settings; closing the window keeps the app running.
+- English and Simplified Chinese, with a Follow System default and an instant language selector in Settings → General. Profile names and exported data remain unchanged.
+- A compact 570 × 540 Settings window contains General, Display, Control, and About panels. Display settings include a live menu-bar preview. The editor has mutually exclusive Curve and Table modes. Drag points or double-click to add them in Curve; edit temperature/RPM rows, add a row, or remove a row in Table. Invalid table input stays inline and blocks navigation until corrected or cancelled. Both modes share the same profile and retain the persistent control action area and light/dark appearance. Sensor details and hardware limits are available from the chart’s information button.
+- Choose menu bar and Dock, menu bar only, or hide both in **Settings → Display**. Visibility changes take effect immediately and are saved. When both are hidden, reopen Fannic from Finder or Spotlight to return to the editor and Settings; closing the window keeps the app running.
 - Local JSON storage, atomic writes, explicit import validation, and recovery copies for damaged files.
 - No accounts, analytics, networking, web runtime, or background chart animation.
 
@@ -39,7 +40,7 @@ Requires macOS 14+, a Swift 6 toolchain (Command Line Tools or Xcode), and an Ap
 ./script/build_and_run.sh --verify
 ```
 
-The script builds a release configuration, stages `dist/Fanline.app`, signs the helper and app, and launches the bundle. It does **not** install or authorize a daemon automatically. The project's Codex Run action calls the same script.
+The script builds a release configuration, stages `dist/Fannic.app`, signs the helper and app, and launches the bundle. It does **not** install or authorize a daemon automatically. The project's Codex Run action calls the same script.
 
 Set your own identity when building from source:
 
@@ -53,16 +54,16 @@ For local read-only development without a signing certificate:
 FANLINE_SIGN_IDENTITY=- ./script/build_and_run.sh --preview
 ```
 
-`--preview` builds only the UI into `work/preview/Fanline.app`. It does not bundle the privileged service. `--build` packages without launching; `--logs`, `--telemetry`, and `--debug` provide development diagnostics. `FANLINE_CONFIGURATION=debug` selects a debug build.
+`--preview` builds only the UI into `work/preview/Fannic.app`. It does not bundle the privileged service. `--build` packages without launching; `--logs`, `--telemetry`, and `--debug` provide development diagnostics. `FANLINE_CONFIGURATION=debug` selects a debug build. `FANLINE_SDK=/path/to/MacOSX.sdk` selects an installed SDK when the default toolchain SDK is incompatible.
 
 The local build script uses project-local caches and disables SwiftPM's nested build sandbox because the development host may already run inside a filesystem sandbox. There are no package plugins or remote dependencies.
 
 ## Enable control
 
-1. Keep the signed application at a stable path (normally `/Applications/Fanline.app`).
-2. Select a curve profile. Fanline registers the service when necessary.
+1. Keep the signed application at a stable path (normally `/Applications/Fannic.app`).
+2. Select a curve profile. Fannic registers the service when necessary.
 3. Approve the service in macOS System Settings if requested.
-4. Fanline detects approval and activates the selected profile automatically. Cancel clears the pending selection. Pending activation is not persisted and is cancelled on sleep or quit. Settings → Control remains available for service management.
+4. Fannic detects approval and activates the selected profile automatically. Cancel clears the pending selection. Pending activation is not persisted and is cancelled on sleep or quit. Settings → Control remains available for service management.
 
 An ad-hoc or incomplete build shows its control limitation immediately instead of presenting a setup flow that cannot succeed. It still provides read-only monitoring. There must be an actual signing identity before a signed control build can be produced.
 
@@ -99,4 +100,10 @@ Profiles live in `~/Library/Application Support/Fanline/profiles.json`. The help
 
 Keep hardware operations out of views. Validate inputs at both the UI and privilege boundary. Every change to recovery behavior needs a deterministic test. Hardware reports should include model, OS version, capability/error output, and whether control was actually tested. Never claim a sensor is Apple's factory-policy input without evidence.
 
-MIT License, including the original curve artwork used for the application icon. Interface controls use system-provided SF Symbols at runtime. Apple, macOS, and SF Symbols are trademarks of Apple Inc.; this is an independent project.
+MIT License. The application icon uses an editable layered SVG exhaust fan with four broad ice-white blades over a blue engineering grid, with a matching original menu-bar glyph. Interface controls use system-provided SF Symbols at runtime. Apple, macOS, and SF Symbols are trademarks of Apple Inc.; this is an independent project.
+
+## Localization
+
+Language selection is stored in the existing preferences document; missing or unknown language values fall back to Follow System. Unsupported system languages fall back to English. App-owned text updates immediately; macOS-provided panels and system error details may follow the system language. Existing profile names, hardware identifiers, JSON keys, and helper protocol values are not translated.
+
+English source keys and Simplified Chinese translations live in `Sources/FanlineCore/Resources/{en,zh-Hans}.lproj/Localizable.strings`. Use `L10n.tr` with stable keys and format placeholders; pass profile names as values. To add a language, add its resource folder and `AppLanguage` case, update the supported locale lists in `Localization.swift` and `Resources/Info.plist`, then run `python3 script/check_localization.py`. The build script includes the resource bundle inside the signed app.

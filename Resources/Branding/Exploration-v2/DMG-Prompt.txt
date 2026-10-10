@@ -1,0 +1,10 @@
+Use case: ui-mockup / product packaging.
+Create a finished BACKGROUND ARTWORK ONLY for a macOS drag-to-install disk image for the application Fannic. Landscape 1400 x 920 proportions, flat full-bleed artwork, no window chrome, no surrounding desk, no app icons, no folder icons, no fake screenshot.
+Visual direction: restrained premium Mac utility, the quiet precision of ScreenCam and Supercharge. Warm pearl-white surface with very subtle cold blue daylight. Editorial typography and extraordinary negative space. At the extreme bottom-left corner only, an elegant cropped macro sculptural sweep of satin ice-blue fan-blade material, abstract and very soft; it must stay in the outer 10% of the bottom-left and not enter the functional area. The upper-right edge has one faint matching cool reflected light, no shape. Absolutely no concentric circles, no floating bubbles, no grids, no pattern, no big marketing slogan, no footer.
+Layout use normalized coordinates precisely:
+1. Centered horizontally at (50%, 17%): the word "Fannic" in a beautifully spaced medium weight dark graphite sans-serif, equivalent to 30pt in a 700pt wide window.
+2. Centered beneath it at (50%, 26%): exact sentence "Drag Fannic to Applications." in smaller regular neutral grey sans-serif, equivalent to 13pt.
+3. Leave two completely BLANK quiet regions reserved for actual draggable Finder icons, centered at (27%, 56%) and (73%, 56%), each region 22% width x 30% height. Do not draw placeholder rectangles, circles, icons, labels or badges there.
+4. Between these two blank spaces, a beautifully proportioned fine graphite-grey RIGHT ARROW centered at (50%, 56%). One continuous 7% canvas-width shaft, gently rounded ends, clean short arrowhead. Arrow points from left to right. It must read immediately without dominating.
+5. Lower third mostly empty pearl white, very faint natural cool studio lighting.
+The result should look like a meticulous native Mac installer background, calm and distinctive, professionally typeset. Entire background opaque. No added words.

@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import FanlineCore
 import FanlineHardware
 
 @MainActor protocol FanControlConnecting: AnyObject {
@@ -17,7 +18,7 @@ import FanlineHardware
         let data = try JSONEncoder().encode(request)
         if connection == nil {
             guard let team = Self.signingTeam() else {
-                throw LibraryError.message("Fan control requires an app signed with an Apple developer identity. Read-only monitoring remains available.")
+                throw LibraryError.message(L10n.tr("Fan control requires an app signed with an Apple developer identity. Read-only monitoring remains available."))
             }
             let candidate = NSXPCConnection(machServiceName: "io.fanline.helper", options: .privileged)
             let identifier = UUID()
@@ -39,22 +40,22 @@ import FanlineHardware
             connection = candidate
             connectionID = identifier
         }
-        guard let connection else { throw LibraryError.message("Fan control service is unavailable.") }
+        guard let connection else { throw LibraryError.message(L10n.tr("Fan control service is unavailable.")) }
         do { return try await withCheckedThrowingContinuation { continuation in
             let gate = ReplyGate(continuation)
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-                gate.finish(.failure(LibraryError.message("The fan control service did not respond. Its safety lease will return control to the system.")))
+                gate.finish(.failure(LibraryError.message(L10n.tr("The fan control service did not respond. Its safety lease will return control to the system."))))
             }
             let errorHandler: @Sendable (any Error) -> Void = { error in
                 gate.finish(.failure(error))
             }
             guard let proxy = connection.remoteObjectProxyWithErrorHandler(errorHandler) as? FanServiceProtocol else {
-                gate.finish(.failure(LibraryError.message("Could not connect to the fan control service.")))
+                gate.finish(.failure(LibraryError.message(L10n.tr("Could not connect to the fan control service."))))
                 return
             }
             let replyHandler: @Sendable (Data) -> Void = { reply in
                 do {
-                    guard reply.count <= 1_048_576 else { throw LibraryError.message("The service response exceeded its size limit.") }
+                    guard reply.count <= 1_048_576 else { throw LibraryError.message(L10n.tr("The service response exceeded its size limit.")) }
                     gate.finish(.success(try JSONDecoder().decode(ServiceReply.self, from: reply)))
                 }
                 catch { gate.finish(.failure(error)) }

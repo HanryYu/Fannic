@@ -1,0 +1,14 @@
+Fannic v6 — layered SVG exhaust fan — 2026-10-10
+
+Production masters: AppIcon-Source.svg, AppIcon-Dark.svg, AppIcon-Light.svg.
+Each contains 8 editable vector layers with shared geometry.
+Separate SVG layers and transparent Rotor.svg: Layers/Default, Dark, Light.
+PNG exports are rendered directly from the SVG using script/render_layered_icon.cjs.
+The legacy ICNS is packaged into the app; the borderless tile spans 93% of its canvas.
+
+Resources/AppIcon.icon remains an obsolete v3 draft, protected by
+DRAFT-NOT-FOR-BUILD. Import the v6 SVG layers into Icon Composer, configure
+materials and appearances, then validate with full Xcode before replacing it.
+
+Native macOS Clear/Tinted appearance switching is not yet compiled or verified.
+The dark/light assets are static artwork, not an automatic system rendition.

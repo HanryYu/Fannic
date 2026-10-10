@@ -1,6 +1,7 @@
 import Foundation
 import ServiceManagement
 import Observation
+import FanlineCore
 
 @MainActor protocol AppServiceManaging: AnyObject {
     var status: SMAppService.Status { get }
@@ -27,26 +28,27 @@ import Observation
     private(set) var controlError: String?
     private(set) var isUpdating = false
 
-    let controlSetupIssue: String?
+    private let rawControlSetupIssue: String?
+    var controlSetupIssue: String? { rawControlSetupIssue.map { L10n.tr($0) } }
 
     init() {
         if HelperConnection.signingTeam() == nil {
-            controlSetupIssue = "This build can monitor your Mac but cannot change fan speeds. A developer-signed build is required."
+            rawControlSetupIssue = "This build can monitor your Mac but cannot change fan speeds. A developer-signed build is required."
         } else if !FileManager.default.fileExists(atPath: Bundle.main.bundleURL.appendingPathComponent("Contents/Library/HelperTools/FanlineHelper").path) {
-            controlSetupIssue = "The fan control service is missing from this app. Reinstall the complete signed app."
+            rawControlSetupIssue = "The fan control service is missing from this app. Reinstall the complete signed app."
         } else {
-            controlSetupIssue = nil
+            rawControlSetupIssue = nil
         }
         refresh()
     }
 
     var statusTitle: String {
         switch status {
-        case .enabled: "Authorized"
-        case .requiresApproval: "Waiting for approval"
-        case .notRegistered: "Not installed"
-        case .notFound: "Service unavailable"
-        @unknown default: "Unknown"
+        case .enabled: L10n.tr("Authorized")
+        case .requiresApproval: L10n.tr("Waiting for approval")
+        case .notRegistered: L10n.tr("Not installed")
+        case .notFound: L10n.tr("Service unavailable")
+        @unknown default: L10n.tr("Unknown")
         }
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import FanlineCore
 
 /// A single fan sample read from the machine's hardware telemetry.
 ///
@@ -62,7 +63,7 @@ public struct HardwareSnapshot: Codable, Equatable, Sendable {
         temperatureSource: String = "unavailable",
         thermalState: String = "unknown",
         controlAvailability: String = "readOnly",
-        controlReason: String? = "Fanline has read-only hardware access until its helper is authorized.",
+        controlReason: String? = "Fannic has read-only hardware access until its helper is authorized.",
         mode: String = "automatic"
     ) {
         self.timestamp = timestamp
@@ -85,13 +86,13 @@ public enum HardwareError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case let .serviceUnavailable(reason):
-            return "AppleSMC service is unavailable: \(reason)"
+            return L10n.tr("AppleSMC service is unavailable: %@", L10n.tr(reason))
         case let .unsupportedHardware(reason):
-            return "Unsupported fan hardware: \(reason)"
+            return L10n.tr("Unsupported fan hardware: %@", L10n.tr(reason))
         case let .invalidReading(reason):
-            return "Invalid hardware reading: \(reason)"
+            return L10n.tr("Invalid hardware reading: %@", L10n.tr(reason))
         case let .transportFailure(code, operation):
-            return "AppleSMC \(operation) failed (code \(code))."
+            return L10n.tr("AppleSMC %@ failed (code %@).", L10n.tr(operation), String(code))
         }
     }
 }

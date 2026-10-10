@@ -1,0 +1,4 @@
+This unvalidated v3 draft must not override current production artwork.
+Production: ../Branding/AppIcon-Source.svg; individual layers: ../Branding/Layers.
+Import v6 layers into Icon Composer, validate all appearances with full Xcode,
+then replace this draft before removing the marker.

@@ -1,4 +1,5 @@
 import SwiftUI
+import FanlineCore
 
 /// Edits an existing temporary override; no command is sent until Apply is pressed.
 struct TemporaryControlView: View {
@@ -16,49 +17,53 @@ struct TemporaryControlView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Temporary fixed speed").font(.system(size: 20, weight: .semibold))
-                Text("Set a steady speed for all fans. This does not change your saved curves.")
+                Text(L10n.tr("Temporary fixed speed")).font(.system(size: 20, weight: .semibold))
+                Text(L10n.tr("Set a steady speed for all fans. This does not change your saved curves."))
                     .font(.system(size: 12)).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("Fan speed").fontWeight(.medium)
+                    Text(L10n.tr("Fan speed")).fontWeight(.medium)
                     Spacer()
-                    TextField("RPM", text: $rpmText)
+                    TextField(L10n.tr("RPM"), text: $rpmText)
                         .textFieldStyle(.roundedBorder)
                         .multilineTextAlignment(.trailing)
                         .monospacedDigit()
                         .frame(width: 90)
-                        .accessibilityLabel("Fixed fan speed")
-                    Text("RPM").foregroundStyle(.secondary)
+                        .accessibilityLabel(L10n.tr("Fixed fan speed"))
+                    Text(L10n.tr("RPM")).foregroundStyle(.secondary)
                 }
                 if let limits {
                     Slider(value: Binding(
                         get: { min(limits.upperBound, max(limits.lowerBound, enteredRPM ?? limits.lowerBound)) },
                         set: { rpmText = String(Int($0.rounded())) }
                     ), in: limits)
-                    .accessibilityLabel("Fixed fan speed")
+                    .accessibilityLabel(L10n.tr("Fixed fan speed"))
                     HStack {
-                        Text("\(Int(limits.lowerBound).formatted()) RPM")
+                        Text(L10n.tr("%@ RPM", Int(limits.lowerBound).formatted() as NSString))
                         Spacer()
-                        Text("\(Int(limits.upperBound).formatted()) RPM")
+                        Text(L10n.tr("%@ RPM", Int(limits.upperBound).formatted() as NSString))
                     }.font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                    Text(validRPM == nil ? "Enter a whole-number RPM within the hardware limits." : "Range supported by every connected fan.")
+                    Text(validRPM == nil
+                         ? L10n.tr("Enter a whole-number RPM within the hardware limits.")
+                         : L10n.tr("Range supported by every connected fan."))
                         .font(.caption)
                         .foregroundStyle(validRPM == nil ? Color.red : Color.secondary)
                 } else {
-                    Text("A supported fan speed range is unavailable.")
+                    Text(L10n.tr("A supported fan speed range is unavailable."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Divider()
-                Picker("Restore automatic after", selection: $duration) {
-                    Text("5 minutes").tag(300.0)
-                    Text("15 minutes").tag(900.0)
-                    Text("30 minutes").tag(1800.0)
-                    Text("1 hour").tag(3600.0)
-                    Text("Until stopped").tag(0.0)
+                Picker(L10n.tr("Restore automatic after"), selection: $duration) {
+                    Text(L10n.tr("5 minutes")).tag(300.0)
+                    Text(L10n.tr("15 minutes")).tag(900.0)
+                    Text(L10n.tr("30 minutes")).tag(1800.0)
+                    Text(L10n.tr("1 hour")).tag(3600.0)
+                    Text(L10n.tr("Until stopped")).tag(0.0)
                 }
-                Text(duration == 0 ? "Runs until you restore System Automatic or a safety recovery occurs." : "The timer starts when fan control is confirmed, then restores System Automatic.")
+                Text(duration == 0
+                     ? L10n.tr("Runs until you restore System Automatic or a safety recovery occurs.")
+                     : L10n.tr("The timer starts when fan control is confirmed, then restores System Automatic."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             .font(.system(size: 12))
@@ -70,18 +75,18 @@ struct TemporaryControlView: View {
                     .font(.caption).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             } else if !store.canApply && !applying {
-                Text(store.hardwareError ?? "Fan control is not ready. Check the connection in Control settings.")
+                Text(store.hardwareError ?? L10n.tr("Fan control is not ready. Check the connection in Control settings."))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                Button("Cancel") { dismiss() }
+                Button(L10n.tr("Cancel")) { dismiss() }
                     .buttonStyle(FanlineControlStyle())
                     .keyboardShortcut(.cancelAction)
                     .disabled(applying)
                 Spacer()
                 if applying { ProgressView().controlSize(.small) }
-                Button("Apply fixed speed") { apply() }
+                Button(L10n.tr("Apply fixed speed")) { apply() }
                     .buttonStyle(FanlineControlStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(applying || !store.canApply || validRPM == nil)
@@ -114,7 +119,7 @@ struct TemporaryControlView: View {
             } else if store.isPreparingControl || store.overrideRPM != nil {
                 dismiss()
             } else {
-                failure = "The service did not confirm the requested speed. Check the connection and try again."
+                failure = L10n.tr("The service did not confirm the requested speed. Check the connection and try again.")
             }
         }
     }

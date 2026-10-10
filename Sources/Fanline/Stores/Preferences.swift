@@ -1,4 +1,5 @@
 import Foundation
+import FanlineCore
 
 enum SettingsSection: Hashable { case general, display, control, about }
 
@@ -18,9 +19,9 @@ enum AppVisibility: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .menuBarAndDock: "Menu bar and Dock"
-        case .menuBarOnly: "Menu bar only"
-        case .hidden: "Hide both"
+        case .menuBarAndDock: L10n.tr("Menu bar and Dock")
+        case .menuBarOnly: L10n.tr("Menu bar only")
+        case .hidden: L10n.tr("Hide both")
         }
     }
     var showsMenuBar: Bool { self != .hidden }
@@ -28,24 +29,30 @@ enum AppVisibility: String, Codable, CaseIterable {
 }
 
 struct Preferences: Codable, Equatable {
+    var language: AppLanguage = .system
     var temperatureUnit: TemperatureUnit = .celsius
     var menuBarDisplay: MenuBarDisplay = .icon
     var monitoringInterval: Double = 2
     var defaultDuration: Double = 900
+    /// `nil` preserves the built-in temporary-speed menu presets for existing installs.
+    var temporarySpeedPresets: [Int]? = nil
     var appVisibility: AppVisibility = .menuBarAndDock
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case temperatureUnit, menuBarDisplay, monitoringInterval, defaultDuration, appVisibility
+        case language, temperatureUnit, menuBarDisplay, monitoringInterval, defaultDuration, temporarySpeedPresets, appVisibility
     }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        language = (try? values.decode(AppLanguage.self, forKey: .language)) ?? .system
         temperatureUnit = try values.decodeIfPresent(TemperatureUnit.self, forKey: .temperatureUnit) ?? .celsius
         menuBarDisplay = try values.decodeIfPresent(MenuBarDisplay.self, forKey: .menuBarDisplay) ?? .icon
         monitoringInterval = try values.decodeIfPresent(Double.self, forKey: .monitoringInterval) ?? 2
         defaultDuration = try values.decodeIfPresent(Double.self, forKey: .defaultDuration) ?? 900
+        temporarySpeedPresets = (try? values.decode([Int].self, forKey: .temporarySpeedPresets))
+            .map(TemporarySpeedPresetModel.normalizedValues)
         appVisibility = (try? values.decode(AppVisibility.self, forKey: .appVisibility)) ?? .menuBarAndDock
     }
 

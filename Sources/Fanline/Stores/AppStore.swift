@@ -9,11 +9,37 @@ import FanlineHardware
     var selectedProfileID: UUID
     var selectedPointID: UUID?
     var settingsSection: SettingsSection = .general
-    var preferences: Preferences { didSet { if persistPreferences { preferences.save() } } }
+    var preferences: Preferences {
+        didSet {
+            if preferences.language != oldValue.language { Localization.shared.language = preferences.language }
+            if persistPreferences { preferences.save() }
+        }
+    }
     var message: String?
     var error: String?
     var snapshot: HardwareSnapshot?
-    var controlTitle = "Not controlling"
+    private var rawControlTitle = "Not controlling"
+    var controlTitle: String {
+        get {
+            // Profile names are user data, even when they match a translation key.
+            if activeProfile?.name == rawControlTitle { return rawControlTitle }
+            return L10n.tr(rawControlTitle)
+        }
+        set { rawControlTitle = newValue }
+    }
+    var menuControlTitle: String {
+        if let activeProfile, activeProfile.name == rawControlTitle {
+            return L10n.tr("Profile: %@", String(activeProfile.name.prefix(21)))
+        }
+        return controlTitle
+    }
+
+    var currentFanSpeed: String {
+        guard let fans = snapshot?.fans, !fans.isEmpty,
+              fans.allSatisfy({ $0.actualRPM.isFinite && $0.actualRPM >= 0 }),
+              let speed = fans.map(\.actualRPM).max() else { return "—" }
+        return L10n.tr("%@ RPM", speed.formatted(.number.precision(.fractionLength(0))))
+    }
     var activeProfile: FanProfile?
     var overrideUntil: Date?
     var overrideRPM: Double?
@@ -39,7 +65,18 @@ import FanlineHardware
     private var activationTask: Task<Void, Never>?
     private var shuttingDown = false
     private var restoreAfterActivation = false
-    var profileActivationStatus: String?
+    private enum ActivationStatus {
+        case switching(String), waitingApproval, connecting
+    }
+    private var activationStatus: ActivationStatus?
+    var profileActivationStatus: String? {
+        switch activationStatus {
+        case .switching(let name): L10n.tr("Switching to %@…", name)
+        case .waitingApproval: L10n.tr("Waiting for macOS approval…")
+        case .connecting: L10n.tr("Connecting to fan control…")
+        case nil: nil
+        }
+    }
     var pendingProfileID: UUID? { pendingActivation?.profile.id }
     var controlSetupIssue: String? { serviceManager.controlSetupIssue }
     let serviceManager: any AppServiceManaging
@@ -70,7 +107,7 @@ import FanlineHardware
         do { loaded = try persistence.load() }
         catch {
             loaded = FanProfile.presets
-            loadError = "Could not load your profiles. The original file is preserved. \(error.localizedDescription)"
+            loadError = L10n.tr("Could not load your profiles. The original file is preserved. %@", error.localizedDescription)
             if case LibraryError.preservationFailure = error { preservationFailed = true }
         }
         profiles = loaded
@@ -99,8 +136,7 @@ import FanlineHardware
         case .icon: return ""
         case .temperature: return currentTemperature
         case .speed:
-            guard let speed = snapshot?.fans.map(\.actualRPM).max() else { return "—" }
-            return "\(Int(speed)) rpm"
+            return currentFanSpeed
         }
     }
 
@@ -119,24 +155,24 @@ import FanlineHardware
         error = nil
         if let controlSetupIssue {
             pendingActivation = nil
-            profileActivationStatus = nil
+            activationStatus = nil
             message = controlSetupIssue
             return
         }
         if canApply && !activationInFlight && activeProfile == value {
             pendingActivation = nil
-            profileActivationStatus = nil
+            activationStatus = nil
             return
         }
         pendingActivation = ProfileActivation(profile: value)
-        profileActivationStatus = "Switching to \(value.name)…"
+        activationStatus = .switching(value.name)
         serviceManager.refresh()
         switch serviceManager.status {
         case .notRegistered:
             serviceManager.authorize()
             if let failure = serviceManager.controlError {
                 pendingActivation = nil
-                profileActivationStatus = nil
+                activationStatus = nil
                 error = failure
                 return
             }
@@ -144,22 +180,22 @@ import FanlineHardware
             if !wasWaitingForActivation { serviceManager.openApprovalSettings() }
         case .notFound:
             pendingActivation = nil
-            profileActivationStatus = nil
-            error = "The control service is unavailable. Reinstall the complete signed app."
+            activationStatus = nil
+            error = L10n.tr("The control service is unavailable. Reinstall the complete signed app.")
             return
         default: break
         }
         if serviceManager.status == .requiresApproval {
-            profileActivationStatus = "Waiting for macOS approval…"
+            activationStatus = .waitingApproval
         } else if !helperConnected {
-            profileActivationStatus = "Connecting to fan control…"
+            activationStatus = .connecting
         }
         scheduleProfileActivation()
     }
 
     func cancelProfileActivation() {
         pendingActivation = nil
-        profileActivationStatus = nil
+        activationStatus = nil
         if activationInFlight {
             restoreAfterActivation = true
         } else if isPreparingControl {
@@ -178,7 +214,7 @@ import FanlineHardware
 
     private func stopProfileActivationForLifecycle() async {
         pendingActivation = nil
-        profileActivationStatus = nil
+        activationStatus = nil
         let task = activationTask
         task?.cancel()
         if activationInFlight {
@@ -195,12 +231,12 @@ import FanlineHardware
         guard !isBusy, !isPreparingControl, !isRecoveringControl, helperConnected, snapshot != nil else { return }
         guard canApply else {
             pendingActivation = nil
-            profileActivationStatus = nil
-            message = snapshot?.controlReason ?? "Fan control is not ready. Check the temperature and control status before switching."
+            activationStatus = nil
+            message = (snapshot?.controlReason).map { L10n.tr($0) } ?? L10n.tr("Fan control is not ready. Check the temperature and control status before switching.")
             return
         }
         activationInFlight = true
-        profileActivationStatus = "Switching to \(request.profile.name)…"
+        activationStatus = .switching(request.profile.name)
         await applyProfile(request.profile)
         guard !sleeping, !shuttingDown, !Task.isCancelled else {
             activationInFlight = false
@@ -208,7 +244,7 @@ import FanlineHardware
         }
         if pendingActivation?.token == request.token {
             pendingActivation = nil
-            profileActivationStatus = nil
+            activationStatus = nil
         }
         if restoreAfterActivation {
             restoreAfterActivation = false
@@ -222,7 +258,7 @@ import FanlineHardware
     func persist() {
         guard !savingBlocked else { return }
         do { try persistence.save(profiles) }
-        catch { self.error = "Could not save profiles: \(error.localizedDescription)" }
+        catch { self.error = L10n.tr("Could not save profiles: %@", error.localizedDescription) }
     }
 
     func replaceProfile(_ value: FanProfile, save: Bool = true) {
@@ -238,12 +274,78 @@ import FanlineHardware
         guard temperature.isFinite, rpm.isFinite else { return }
         var value = profile
         guard let index = value.points.firstIndex(where: { $0.id == id }) else { return }
+        let current = value.points[index]
         let previous = index > 0 ? value.points[index - 1] : nil
         let next = index + 1 < value.points.count ? value.points[index + 1] : nil
-        value.points[index].temperature = min(next.map { $0.temperature - 1 } ?? 110, max(previous.map { $0.temperature + 1 } ?? 20, temperature.rounded()))
+        if temperature != current.temperature {
+            let lowerBound = previous.map { $0.temperature + 1 } ?? 20
+            let upperBound = next.map { $0.temperature - 1 } ?? 110
+            // A table edit may create a valid sub-degree interval with no
+            // temperature that the chart's whole-degree drag can reach. Keep
+            // that point stable until the requested interval is feasible.
+            if lowerBound <= upperBound {
+                value.points[index].temperature = min(upperBound, max(lowerBound, temperature.rounded()))
+            }
+        }
         value.points[index].rpm = min(next?.rpm ?? 10_000, max(previous?.rpm ?? 0, (rpm / 50).rounded() * 50))
         selectedPointID = id
         replaceProfile(value, save: save)
+    }
+
+    /// Inserts a point exactly as requested. Invalid values are rejected by
+    /// profile validation and are never rounded or clamped.
+    @discardableResult
+    func insertPoint(temperature: Double, rpm: Double) throws -> UUID {
+        let point = CurvePoint(temperature: temperature, rpm: rpm)
+        var points = profile.points
+        points.append(point)
+        points.sort { $0.temperature < $1.temperature }
+        try replacePoints(points)
+        selectedPointID = point.id
+        return point.id
+    }
+
+    /// Updates a point by its stable identifier, independent of selection.
+    func updatePoint(id: UUID, temperature: Double, rpm: Double) throws {
+        var points = profile.points
+        guard let index = points.firstIndex(where: { $0.id == id }) else {
+            throw CurvePointEditError.pointNotFound
+        }
+        points[index].temperature = temperature
+        points[index].rpm = rpm
+        try replacePoints(points)
+    }
+
+    /// Removes a point by its stable identifier, independent of selection.
+    func removePoint(id: UUID) throws {
+        guard profile.points.count > 2 else {
+            throw FanProfile.ValidationError.pointCountOutOfRange(actual: profile.points.count - 1)
+        }
+        var points = profile.points
+        guard points.contains(where: { $0.id == id }) else {
+            throw CurvePointEditError.pointNotFound
+        }
+        points.removeAll { $0.id == id }
+        try replacePoints(points)
+        if selectedPointID == id { selectedPointID = profile.points.first?.id }
+    }
+
+    /// Atomically replaces the points of the selected profile, or the supplied
+    /// profile when committing an edit draft captured before a profile change.
+    func replacePoints(_ points: [CurvePoint], forProfileID id: UUID? = nil) throws {
+        let targetID = id ?? selectedProfileID
+        guard let index = profiles.firstIndex(where: { $0.id == targetID }) else {
+            throw CurvePointEditError.profileNotFound
+        }
+        var value = profiles[index]
+        value.points = points
+        profiles[index] = try value.validated()
+        if selectedProfileID == targetID,
+           let selectedPointID,
+           !profiles[index].points.contains(where: { $0.id == selectedPointID }) {
+            self.selectedPointID = profiles[index].points.first?.id
+        }
+        persist()
     }
 
     func addPoint() {
@@ -269,9 +371,9 @@ import FanlineHardware
     }
 
     func createProfile(duplicating: Bool = false) {
-        guard profiles.count < 64 else { error = "You can save up to 64 profiles."; return }
+        guard profiles.count < 64 else { error = L10n.tr("You can save up to 64 profiles."); return }
         let points = duplicating ? profile.points : FanProfile.presets[0].points
-        let baseName = duplicating ? String(profile.name.prefix(30)) + " copy" : "Untitled"
+        let baseName = duplicating ? L10n.tr("%@ copy", String(profile.name.prefix(30))) : L10n.tr("Untitled")
         var name = baseName
         var suffix = 2
         while profiles.contains(where: { $0.name == name }) { name = "\(baseName) \(suffix)"; suffix += 1 }
@@ -289,12 +391,12 @@ import FanlineHardware
 
     func deleteProfile() {
         guard profiles.count > 1 else { return }
-        guard !activationInFlight else { error = "Wait for the current profile switch before deleting a profile."; return }
+        guard !activationInFlight else { error = L10n.tr("Wait for the current profile switch before deleting a profile."); return }
         if pendingProfileID == selectedProfileID {
             pendingActivation = nil
-            profileActivationStatus = nil
+            activationStatus = nil
         }
-        guard activeProfile?.id != selectedProfileID, submittedProfile?.id != selectedProfileID else { error = "Restore system automatic before deleting the running profile."; return }
+        guard activeProfile?.id != selectedProfileID, submittedProfile?.id != selectedProfileID else { error = L10n.tr("Restore system automatic before deleting the running profile."); return }
         profiles.removeAll { $0.id == selectedProfileID }
         select(profiles[0].id)
         persist()
@@ -302,16 +404,16 @@ import FanlineHardware
 
     func exportProfiles() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "Fanline Profiles.json"
+        panel.nameFieldStringValue = "Fannic Profiles.json"
         panel.allowedContentTypes = [.json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try persistence.encoded(profiles).write(to: url, options: .atomic); message = "Profiles exported." }
+        do { try persistence.encoded(profiles).write(to: url, options: .atomic); message = L10n.tr("Profiles exported.") }
         catch { self.error = error.localizedDescription }
     }
 
     func importProfiles() {
         guard !savingBlocked else {
-            error = "The existing profile file could not be backed up. Export your edits and recover the profile folder before importing."
+            error = L10n.tr("The existing profile file could not be backed up. Export your edits and recover the profile folder before importing.")
             return
         }
         let panel = NSOpenPanel()
@@ -320,15 +422,15 @@ import FanlineHardware
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let attributes = try url.resourceValues(forKeys: [.fileSizeKey])
-            guard (attributes.fileSize ?? 0) <= 1_048_576 else { throw LibraryError.message("Profile files must be smaller than 1 MB.") }
+            guard (attributes.fileSize ?? 0) <= 1_048_576 else { throw LibraryError.message(L10n.tr("Profile files must be smaller than 1 MB.")) }
             let imported = try persistence.decode(Data(contentsOf: url))
-            guard profiles.count + imported.count <= 64 else { throw LibraryError.message("Import would exceed the limit of 64 profiles.") }
+            guard profiles.count + imported.count <= 64 else { throw LibraryError.message(L10n.tr("Import would exceed the limit of 64 profiles.")) }
             let copies = imported.map { FanProfile(name: $0.name, points: $0.points.map { CurvePoint(temperature: $0.temperature, rpm: $0.rpm) }) }
             let combined = profiles + copies
             try persistence.save(combined)
             profiles = combined
             if let first = copies.first { select(first.id) }
-            message = "Imported \(copies.count) profiles."
+            message = L10n.tr("Imported %d profiles.", copies.count)
         } catch { self.error = error.localizedDescription }
     }
 
@@ -339,7 +441,7 @@ import FanlineHardware
             Task { @MainActor in
                 guard let self else { return }
                 self.pendingActivation = nil
-                self.profileActivationStatus = nil
+                self.activationStatus = nil
                 self.sleeping = true
                 self.telemetryRevision += 1
                 await self.stopProfileActivationForLifecycle()
@@ -395,11 +497,11 @@ import FanlineHardware
                 helperConnected = true
                 let localSnapshot = snapshot?.controlAvailability == "readOnly" ? snapshot : nil
                 consume(reply, updateSnapshot: updateDisplay || snapshot?.controlAvailability != "available")
-                controlConnectionError = reply.error ?? reply.snapshot?.controlReason
+                controlConnectionError = (reply.error ?? reply.snapshot?.controlReason).map { L10n.tr($0) }
                 if let sample = reply.snapshot, !sample.fans.isEmpty {
                     needsLocalTelemetry = false
                     if updateDisplay { lastDisplayRefresh = Date() }
-                    hardwareError = sample.temperature == nil ? "Temperature is unavailable; fan speed monitoring is active." : nil
+                    hardwareError = sample.temperature == nil ? L10n.tr("Temperature is unavailable; fan speed monitoring is active.") : nil
                     scheduleProfileActivation()
                     return
                 }
@@ -412,7 +514,7 @@ import FanlineHardware
                 guard !sleeping, !shuttingDown, !Task.isCancelled else { return }
                 helperConnected = false
                 needsLocalTelemetry = true
-                controlConnectionError = "Control service unavailable. \(error.localizedDescription)"
+                controlConnectionError = L10n.tr("Control service unavailable. %@", L10n.tr(error.localizedDescription))
                 connection.invalidate()
                 activeProfile = nil
                 overrideRPM = nil
@@ -445,11 +547,11 @@ import FanlineHardware
             if !helperConnected {
                 controlTitle = value.mode == "automatic" ? "System Automatic" : value.mode == "manual" ? "External control" : "Not controlling"
             }
-            hardwareError = value.temperature == nil ? "Temperature is unavailable; fan speed monitoring is active." : nil
+            hardwareError = value.temperature == nil ? L10n.tr("Temperature is unavailable; fan speed monitoring is active.") : nil
         } catch {
             guard !sleeping, !shuttingDown, !Task.isCancelled, revision == telemetryRevision else { return }
             snapshot = nil
-            hardwareError = "Readings unavailable. Retrying automatically. \(error.localizedDescription)"
+            hardwareError = L10n.tr("Readings unavailable. Retrying automatically. %@", L10n.tr(error.localizedDescription))
             if !helperConnected { controlTitle = "Monitoring unavailable" }
         }
     }
@@ -500,21 +602,21 @@ import FanlineHardware
         defer { isBusy = false }
         do {
             let value = try (requestedProfile ?? profile).validated()
-            guard !savingBlocked else { throw LibraryError.message("Profile storage needs recovery before changes can be saved. Export your edits first.") }
+            guard !savingBlocked else { throw LibraryError.message(L10n.tr("Profile storage needs recovery before changes can be saved. Export your edits first.")) }
             try persistence.save(profiles)
             let reply = try await connection.send(.apply(value))
             guard !sleeping, !shuttingDown, !Task.isCancelled else { return }
             consume(reply)
-            if let failure = reply.error { throw LibraryError.message(failure) }
+            if let failure = reply.error { throw LibraryError.message(L10n.tr(failure)) }
             if reply.mode == "preparing" {
                 submittedProfile = value
-                message = "Preparing fan control. System Automatic cancels the handoff."
+                message = L10n.tr("Preparing fan control. System Automatic cancels the handoff.")
                 return
             }
-            guard reply.mode == "profile" else { throw LibraryError.message("The service did not confirm curve control.") }
+            guard reply.mode == "profile" else { throw LibraryError.message(L10n.tr("The service did not confirm curve control.")) }
             activeProfile = value
             controlTitle = value.name
-            message = "\(value.name) is now running."
+            message = L10n.tr("%@ is now running.", value.name)
         } catch {
             if !sleeping && !shuttingDown && !Task.isCancelled { self.error = error.localizedDescription }
         }
@@ -523,30 +625,30 @@ import FanlineHardware
     func setOverride(rpm: Double, duration: TimeInterval?) async {
         guard canApply else { return }
         pendingActivation = nil
-        profileActivationStatus = nil
+        activationStatus = nil
         isBusy = true
         defer { isBusy = false }
         do {
             let reply = try await connection.send(.override(rpm: rpm, duration: duration))
             consume(reply)
-            if let failure = reply.error { throw LibraryError.message(failure) }
+            if let failure = reply.error { throw LibraryError.message(L10n.tr(failure)) }
             if reply.mode == "preparing" {
                 submittedOverrideRPM = rpm
-                message = "Preparing fan control. The duration starts when control is confirmed."
+                message = L10n.tr("Preparing fan control. The duration starts when control is confirmed.")
                 return
             }
-            guard reply.mode == "override" else { throw LibraryError.message("The service did not confirm the requested speed.") }
+            guard reply.mode == "override" else { throw LibraryError.message(L10n.tr("The service did not confirm the requested speed.")) }
             overrideRPM = rpm
             overrideUntil = reply.expiresAt
             controlTitle = "\(Int(rpm).formatted()) RPM"
-            message = duration == nil ? "Temporary speed runs until stopped; safety recovery remains active." : "Temporary speed returns to System Automatic when its timer ends."
+            message = duration == nil ? L10n.tr("Temporary speed runs until stopped; safety recovery remains active.") : L10n.tr("Temporary speed returns to System Automatic when its timer ends.")
         } catch { self.error = error.localizedDescription }
     }
 
     @discardableResult func restoreAutomatic(showError: Bool = true, cancelPending: Bool = true) async -> Bool {
         if cancelPending {
             pendingActivation = nil
-            profileActivationStatus = nil
+            activationStatus = nil
         }
         if activationInFlight && isBusy {
             restoreAfterActivation = true
@@ -558,9 +660,9 @@ import FanlineHardware
         do {
             let reply = try await connection.send(.automatic)
             consume(reply)
-            if let failure = reply.error { throw LibraryError.message(failure) }
-            guard reply.mode == "automatic" else { throw LibraryError.message("The service could not verify automatic mode.") }
-            message = "Fan control returned to the system."
+            if let failure = reply.error { throw LibraryError.message(L10n.tr(failure)) }
+            guard reply.mode == "automatic" else { throw LibraryError.message(L10n.tr("The service could not verify automatic mode.")) }
+            message = L10n.tr("Fan control returned to the system.")
             return true
         } catch {
             if showError { self.error = error.localizedDescription }
@@ -580,5 +682,17 @@ import FanlineHardware
             _ = await restoreAutomatic(showError: false)
         }
         connection.invalidate()
+    }
+}
+
+enum CurvePointEditError: LocalizedError {
+    case pointNotFound
+    case profileNotFound
+
+    var errorDescription: String? {
+        switch self {
+        case .pointNotFound: L10n.tr("This point no longer exists.")
+        case .profileNotFound: L10n.tr("This profile no longer exists.")
+        }
     }
 }

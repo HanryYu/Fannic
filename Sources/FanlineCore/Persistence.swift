@@ -57,13 +57,13 @@ public struct ProfileDocument: Codable, Equatable, Sendable {
         public var errorDescription: String? {
             switch self {
             case let .unsupportedVersion(version):
-                return "Unsupported profile document version \(version)."
+                return L10n.tr("Unsupported profile document version %@.", String(version))
             case let .profileCountOutOfRange(actual):
-                return "Profile documents require 1...\(ProfileDocument.maximumProfileCount) profiles; received \(actual)."
+                return L10n.tr("Profile documents require 1...%@ profiles; received %@.", String(ProfileDocument.maximumProfileCount), String(actual))
             case let .duplicateProfileID(id):
-                return "Profile identifier \(id.uuidString) appears more than once."
+                return L10n.tr("Profile identifier %@ appears more than once.", id.uuidString)
             case let .fileTooLarge(actual, maximum):
-                return "Profile document is \(actual) bytes; the maximum is \(maximum) bytes."
+                return L10n.tr("Profile document is %@ bytes; the maximum is %@ bytes.", String(actual), String(maximum))
             }
         }
     }

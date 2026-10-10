@@ -96,7 +96,7 @@ public final class SMCReader: @unchecked Sendable {
         }
 
         let mode = Self.modeString(raw.mode, isValid: raw.mode_valid != 0)
-        let reason = "Fanline hardware access is read-only; control requires the authorized helper."
+        let reason = "Fannic hardware access is read-only; control requires the authorized helper."
         return HardwareSnapshot(timestamp: Date(),
                                 fans: fans,
                                 temperature: temperature,

@@ -99,7 +99,28 @@ public struct FanProfile: Identifiable, Codable, Equatable, Sendable {
             }
         }
 
-        public var errorDescription: String? { description }
+        public var errorDescription: String? {
+            switch self {
+            case let .pointCountOutOfRange(actual):
+                return L10n.tr("Profile requires 2...12 points; received %@.", String(actual))
+            case .nameEmpty:
+                return L10n.tr("Profile name must not be empty.")
+            case let .nameTooLong(actual, maximum):
+                return L10n.tr("Profile name must be at most %@ characters; received %@.", String(maximum), String(actual))
+            case let .duplicatePointID(index, firstIndex, id):
+                return L10n.tr("Point %@ reuses the identifier from point %@ (%@).", String(index), String(firstIndex), id.uuidString)
+            case let .nonFinitePoint(index):
+                return L10n.tr("Point %@ contains a non-finite value.", String(index))
+            case let .temperatureOutOfRange(index, value):
+                return L10n.tr("Point %@ temperature %@ is outside 20...110°C.", String(index), String(value))
+            case let .temperatureNotStrictlyIncreasing(index, previous, value):
+                return L10n.tr("Point %@ temperature %@ must be greater than previous temperature %@.", String(index), String(value), String(previous))
+            case let .rpmOutOfRange(index, value):
+                return L10n.tr("Point %@ RPM %@ is outside 0...10000.", String(index), String(value))
+            case let .rpmDecreases(index, previous, value):
+                return L10n.tr("Point %@ RPM %@ must not be lower than previous RPM %@.", String(index), String(value), String(previous))
+            }
+        }
     }
 
     /// Returns a normalized, safe copy of this profile or throws a validation

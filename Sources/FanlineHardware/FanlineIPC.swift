@@ -120,17 +120,17 @@ public enum FanlineIPCError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .malformedRequest:
-            return "The helper request could not be decoded."
+            return L10n.tr("The helper request could not be decoded.")
         case let .invalidRequest(reason):
-            return "Invalid helper request: \(reason)"
+            return L10n.tr("Invalid helper request: %@", L10n.tr(reason))
         case let .helperUnavailable(reason):
-            return "Fanline helper is unavailable: \(reason)"
+            return L10n.tr("Fanline helper is unavailable: %@", L10n.tr(reason))
         case .unauthorizedClient:
-            return "The client is not authorized to use Fanline helper."
+            return L10n.tr("The client is not authorized to use Fanline helper.")
         case let .unsupportedHardware(reason):
-            return "Unsupported fan hardware: \(reason)"
+            return L10n.tr("Unsupported fan hardware: %@", L10n.tr(reason))
         case let .hardwareFailure(reason):
-            return "Fan hardware operation failed: \(reason)"
+            return L10n.tr("Fan hardware operation failed: %@", L10n.tr(reason))
         }
     }
 }

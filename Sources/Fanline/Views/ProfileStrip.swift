@@ -8,17 +8,17 @@ struct ProfileStrip: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Profiles")
+                Text(L10n.tr("Profiles"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                Button { ProfileEditCommit.send(for: store); store.createProfile() } label: {
+                Button { guard ProfileEditCommit.send(for: store) else { return }; store.createProfile() } label: {
                     Image(systemName: "plus")
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
-                .help("Create a temperature-based profile (⌘N)")
-                .accessibilityLabel("New profile")
+                .help(L10n.tr("Create a temperature-based profile (⌘N)"))
+                .accessibilityLabel(L10n.tr("New profile"))
             }
             .padding(.horizontal, 12)
             .frame(height: 42)
@@ -44,19 +44,19 @@ struct ProfileStrip: View {
             Divider()
             HStack {
                 SettingsLink {
-                    Label("Settings", systemImage: "gearshape")
+                    Label(L10n.tr("Settings"), systemImage: "gearshape")
                 }
-                .help("Settings (⌘,)")
+                .help(L10n.tr("Settings (⌘,)"))
                 Spacer(minLength: 0)
                 Menu {
-                    Button("Import Profiles…") { ProfileEditCommit.send(for: store); store.importProfiles() }
-                    Button("Export Profiles…") { ProfileEditCommit.send(for: store); store.exportProfiles() }
+                    Button(L10n.tr("Import Profiles…")) { guard ProfileEditCommit.send(for: store) else { return }; store.importProfiles() }
+                    Button(L10n.tr("Export Profiles…")) { guard ProfileEditCommit.send(for: store) else { return }; store.exportProfiles() }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .frame(width: 22, height: 22)
                 }
-                .help("Import or export profiles")
-                .accessibilityLabel("Profile library")
+                .help(L10n.tr("Import or export profiles"))
+                .accessibilityLabel(L10n.tr("Profile library"))
             }
             .buttonStyle(.borderless)
             .font(.system(size: 11))
@@ -69,7 +69,7 @@ struct ProfileStrip: View {
     private func profileRow(_ profile: FanProfile) -> some View {
         let selected = store.selectedProfileID == profile.id
         return Button {
-            ProfileEditCommit.send(for: store); store.requestProfileActivation(profile.id)
+            guard ProfileEditCommit.send(for: store) else { return }; store.requestProfileActivation(profile.id)
             focusedProfileID = profile.id
         } label: {
             HStack(spacing: 9) {
@@ -81,7 +81,11 @@ struct ProfileStrip: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(selected ? Color.accentColor : Color.primary)
                         .lineLimit(1)
-                    Text(store.pendingProfileID == profile.id ? "Starting…" : store.activeProfile?.id == profile.id ? "Active" : "\(profile.points.count) points")
+                    Text(store.pendingProfileID == profile.id
+                         ? L10n.tr("Starting…")
+                         : store.activeProfile?.id == profile.id
+                            ? L10n.tr("Active")
+                            : L10n.tr("%d points", profile.points.count))
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                 }
@@ -103,10 +107,15 @@ struct ProfileStrip: View {
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(profile.name)
-        .accessibilityLabel("\(profile.name), \(store.pendingProfileID == profile.id ? "Starting" : store.activeProfile?.id == profile.id ? "Active" : "\(profile.points.count) points")")
+        .accessibilityLabel(L10n.tr("%@, %@", profile.name as NSString,
+                                    store.pendingProfileID == profile.id
+                                        ? L10n.tr("Starting") as NSString
+                                        : store.activeProfile?.id == profile.id
+                                            ? L10n.tr("Active") as NSString
+                                            : L10n.tr("%d points", profile.points.count) as NSString))
         .contextMenu {
-            Button("Duplicate") { ProfileEditCommit.send(for: store); store.select(profile.id); store.createProfile(duplicating: true) }
-            Button("Activate profile") { ProfileEditCommit.send(for: store); store.requestProfileActivation(profile.id) }
+            Button(L10n.tr("Duplicate")) { guard ProfileEditCommit.send(for: store) else { return }; store.select(profile.id); store.createProfile(duplicating: true) }
+            Button(L10n.tr("Activate profile")) { guard ProfileEditCommit.send(for: store) else { return }; store.requestProfileActivation(profile.id) }
         }
     }
 
@@ -120,7 +129,7 @@ struct ProfileStrip: View {
         }
         guard store.profiles.indices.contains(next) else { return }
         let id = store.profiles[next].id
-        ProfileEditCommit.send(for: store)
+        guard ProfileEditCommit.send(for: store) else { return }
         store.requestProfileActivation(id)
         focusedProfileID = id
     }

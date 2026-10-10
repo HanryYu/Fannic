@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Fanline",
+    defaultLocalization: "en",
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "Fanline", targets: ["Fanline"]),
@@ -10,7 +11,7 @@ let package = Package(
         .library(name: "FanlineCore", targets: ["FanlineCore"])
     ],
     targets: [
-        .target(name: "FanlineCore"),
+        .target(name: "FanlineCore", resources: [.process("Resources")]),
         .target(name: "CSMC", publicHeadersPath: "include",
                 linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]),
         .target(name: "FanlineHardware", dependencies: ["FanlineCore", "CSMC"],

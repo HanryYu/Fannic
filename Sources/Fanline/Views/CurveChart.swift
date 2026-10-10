@@ -1,139 +1,92 @@
 import SwiftUI
 import FanlineCore
 
+/// Pointer targeting for the curve editor, independent of view layout.
+enum CurveHitTest {
+    static let radius: CGFloat = 14
+
+    /// The closest candidate within `radius`, so neighbouring points never shadow each other.
+    static func nearest(_ candidates: [(id: UUID, position: CGPoint)], to location: CGPoint, within radius: CGFloat = radius) -> UUID? {
+        candidates
+            .map { (id: $0.id, distance: hypot($0.position.x - location.x, $0.position.y - location.y)) }
+            .filter { $0.distance <= radius }
+            .min { $0.distance < $1.distance }?
+            .id
+    }
+}
+
 struct CurveChart: View {
     @Bindable var store: AppStore
     @FocusState private var focused: Bool
     @State private var hoveredPointID: UUID?
-    @State private var draggingPointID: UUID?
+    @State private var contextTarget = ContextTarget()
+    @State private var drag: PointDrag?
+    @State private var lastEmptyClick: EmptyClick?
     @State private var insertionError: String?
 
-    private var highlightedPoint: CurvePoint? {
-        let id = draggingPointID ?? hoveredPointID ?? (focused ? store.selectedPointID : nil)
-        return store.profile.points.first { $0.id == id }
+    private struct PointDrag {
+        let pointID: UUID?
+        /// Keeps the point under the cursor where it was grabbed.
+        let grabOffset: CGSize
+        var moved = false
+    }
+
+    private struct EmptyClick {
+        let time: Date
+        let location: CGPoint
+    }
+
+    /// Where the pointer last rested; a secondary click always follows a hover there.
+    private struct ContextTarget {
+        var pointID: UUID?
+        var location = CGPoint.zero
     }
 
     // Keep axes steady while dragging; both editing modes use the same domain.
     private let temperatureRange: ClosedRange<Double> = 20...110
     private let maximumRPM: Double = 10_000
+    private let plotOrigin = CGPoint(x: 64, y: 34)
 
     var body: some View {
         GeometryReader { geometry in
-            let size = CGSize(width: max(1, geometry.size.width - 72), height: max(1, geometry.size.height - 74))
+            let size = CGSize(width: max(1, geometry.size.width - plotOrigin.x - 8), height: max(1, geometry.size.height - plotOrigin.y - 48))
             let transform = PlotTransform(size: size, temperatures: temperatureRange, maximumRPM: maximumRPM)
+            let emphasizedID = drag?.pointID ?? hoveredPointID
             ZStack(alignment: .topLeading) {
-                Text(L10n.tr("Fan speed (RPM)")).font(.caption).foregroundStyle(.secondary).offset(x: 0, y: 0)
+                Text(L10n.tr("Fan speed (RPM)"))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .frame(height: 24)
                 ZStack(alignment: .topLeading) {
-                    Rectangle()
-                        .fill(.clear)
-                        .contentShape(Rectangle())
-                        .gesture(SpatialTapGesture(count: 2, coordinateSpace: .named("curvePlot"))
-                            .exclusively(before: SpatialTapGesture(count: 1))
-                            .onEnded { value in
-                                switch value {
-                                case .first(let tap): addPoint(at: tap.location, using: transform)
-                                case .second: focused = false; insertionError = nil
-                                }
-                            })
+                    pointerSurface(transform)
                     grid(transform)
+                    liveGuide(transform)
                     curve(transform)
-                    if let point = highlightedPoint {
-                        selectionGuides(for: point, in: transform)
-                        Circle()
-                            .fill(Color.accentColor.opacity(0.13))
-                            .frame(width: 31, height: 31)
+                    if let point = store.selectedPoint { selectionGuides(for: point, in: transform) }
+                    liveMarker(transform)
+                    ForEach(Array(store.profile.points.enumerated()), id: \.element.id) { index, point in
+                        pointMark(point, index: index, selected: store.selectedPointID == point.id, emphasized: emphasizedID == point.id)
                             .position(transform.position(point))
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                        Circle()
-                            .stroke(Color.accentColor.opacity(0.36), lineWidth: 1)
-                            .frame(width: 23, height: 23)
-                            .position(transform.position(point))
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
                     }
-                    ForEach(store.profile.points) { point in
-                        let position = transform.position(point)
-                        let selected = highlightedPoint?.id == point.id
-                        Circle()
-                            .fill(Color.accentColor)
-                            .frame(width: selected ? 16 : 11, height: selected ? 16 : 11)
-                            .overlay(Circle().stroke(.background, lineWidth: selected ? 3 : 2))
-                            .padding(9)
-                            .contentShape(Circle())
-                            .position(position)
-                            .onTapGesture { store.selectedPointID = point.id; focused = true; insertionError = nil }
-                            .onHover { inside in
-                                if inside { hoveredPointID = point.id }
-                                else if hoveredPointID == point.id { hoveredPointID = nil }
-                            }
-                            .contextMenu {
-                                Button(L10n.tr("Delete point"), role: .destructive) { removePoint(point.id) }
-                                    .disabled(store.profile.points.count <= 2)
-                            }
-                            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("curvePlot"))
-                                .onChanged { value in
-                                    focused = true
-                                    draggingPointID = point.id
-                                    insertionError = nil
-                                    store.movePoint(point.id, temperature: transform.temperature(value.location.x), rpm: transform.rpm(value.location.y))
-                                }
-                                .onEnded { _ in draggingPointID = nil; store.persist() })
-                            .accessibilityElement()
-                            .accessibilityLabel(L10n.tr("Curve point, %d degrees Celsius, %d RPM", Int(point.temperature), Int(point.rpm)))
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { store.selectedPointID = point.id; focused = true }
-                            .accessibilityAction(named: Text(L10n.tr("Delete point"))) { removePoint(point.id) }
-                    }
-                    if let point = highlightedPoint {
-                        let position = transform.position(point)
-                        let tooltipX = min(size.width - 72, max(72, position.x))
-                        let tooltipY = position.y < 64 ? position.y + 38 : position.y - 38
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 5) {
-                                Circle().fill(Color.accentColor).frame(width: 5, height: 5)
-                                Text("\(store.preferences.temperatureUnit.display(point.temperature), specifier: "%.0f")\(store.preferences.temperatureUnit.symbol)")
-                                    .foregroundStyle(.primary)
-                            }
-                            HStack(spacing: 4) {
-                                Text(Int(point.rpm).formatted()).foregroundStyle(.primary)
-                                Text(L10n.tr("RPM")).foregroundStyle(.secondary)
-                            }
-                        }
-                        .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                        .padding(.horizontal, 11).padding(.vertical, 8)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.primary.opacity(0.1), lineWidth: 1))
-                        .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 3)
-                        .fixedSize()
-                        .position(x: tooltipX, y: tooltipY)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    if let point = store.profile.points.first(where: { $0.id == emphasizedID }) {
+                        tooltip(for: point, in: transform)
                     }
                 }
-                .frame(width: size.width, height: size.height)
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
                 .coordinateSpace(name: "curvePlot")
-                .offset(x: 64, y: 26)
+                .offset(x: plotOrigin.x, y: plotOrigin.y)
                 Text(L10n.tr("Temperature (%@)", store.preferences.temperatureUnit.symbol as NSString))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
                     .frame(width: size.width)
-                    .offset(x: 64, y: geometry.size.height - 12)
+                    .offset(x: plotOrigin.x, y: geometry.size.height - 14)
             }
         }
-        .overlay(alignment: .topTrailing) {
-            if let insertionError {
-                Text(insertionError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .padding(8)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
-                    .allowsHitTesting(false)
-            }
-        }
+        .overlay(alignment: .topTrailing) { readout.padding(.trailing, 8) }
         .focusable().focused($focused).focusEffectDisabled()
         .onChange(of: store.selectedProfileID) { _, _ in
             hoveredPointID = nil
-            draggingPointID = nil
+            contextTarget = ContextTarget()
+            drag = nil
+            lastEmptyClick = nil
             insertionError = nil
             focused = false
         }
@@ -152,6 +105,89 @@ struct CurveChart: View {
             @unknown default: break
             }
             store.movePoint(point.id, temperature: temperature, rpm: rpm, save: true)
+        }
+    }
+
+    /// One surface owns every pointer event, so selection never depends on
+    /// how the individual marks are laid out or stacked.
+    private func pointerSurface(_ transform: PlotTransform) -> some View {
+        let margin = CurveHitTest.radius
+        return Color.clear
+            .frame(width: transform.size.width + margin * 2, height: transform.size.height + margin * 2)
+            .contentShape(Rectangle())
+            .onContinuousHover(coordinateSpace: .named("curvePlot")) { phase in
+                switch phase {
+                case .active(let location):
+                    let id = pointID(at: location, using: transform)
+                    if drag == nil { hoveredPointID = id }
+                    contextTarget = ContextTarget(pointID: id, location: location)
+                case .ended:
+                    hoveredPointID = nil
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("curvePlot"))
+                .onChanged { value in
+                    if drag == nil { beginPress(at: value.startLocation, using: transform) }
+                    guard var press = drag, let id = press.pointID else { return }
+                    if !press.moved {
+                        guard hypot(value.translation.width, value.translation.height) >= 2 else { return }
+                        press.moved = true
+                        drag = press
+                    }
+                    store.movePoint(id,
+                                    temperature: transform.temperature(value.location.x + press.grabOffset.width),
+                                    rpm: transform.rpm(value.location.y + press.grabOffset.height))
+                }
+                .onEnded { value in
+                    guard let press = drag else { return }
+                    drag = nil
+                    if press.pointID != nil {
+                        if press.moved { store.persist() }
+                    } else if hypot(value.translation.width, value.translation.height) < 4 {
+                        emptyClick(at: value.location, using: transform)
+                    }
+                })
+            .contextMenu {
+                if let id = contextTarget.pointID {
+                    Button(L10n.tr("Delete point"), role: .destructive) { removePoint(id) }
+                        .disabled(store.profile.points.count <= 2)
+                } else {
+                    Button(L10n.tr("Add point")) { addPoint(at: contextTarget.location, using: transform) }
+                        .disabled(store.profile.points.count >= 12)
+                }
+            }
+            .offset(x: -margin, y: -margin)
+    }
+
+    private func pointID(at location: CGPoint, using transform: PlotTransform) -> UUID? {
+        CurveHitTest.nearest(store.profile.points.map { (id: $0.id, position: transform.position($0)) }, to: location)
+    }
+
+    private func beginPress(at location: CGPoint, using transform: PlotTransform) {
+        focused = true
+        insertionError = nil
+        guard let id = pointID(at: location, using: transform),
+              let point = store.profile.points.first(where: { $0.id == id }) else {
+            drag = PointDrag(pointID: nil, grabOffset: .zero)
+            return
+        }
+        let position = transform.position(point)
+        drag = PointDrag(pointID: id, grabOffset: CGSize(width: position.x - location.x, height: position.y - location.y))
+        store.selectedPointID = id
+        hoveredPointID = id
+        lastEmptyClick = nil
+    }
+
+    private func emptyClick(at location: CGPoint, using transform: PlotTransform) {
+        let now = Date()
+        if let previous = lastEmptyClick,
+           now.timeIntervalSince(previous.time) <= NSEvent.doubleClickInterval,
+           hypot(previous.location.x - location.x, previous.location.y - location.y) <= 6 {
+            lastEmptyClick = nil
+            addPoint(at: location, using: transform)
+        } else {
+            lastEmptyClick = EmptyClick(time: now, location: location)
+            store.selectedPointID = nil
         }
     }
 
@@ -181,8 +217,87 @@ struct CurveChart: View {
         do {
             try store.removePoint(id: id)
             if hoveredPointID == id { hoveredPointID = nil }
+            if contextTarget.pointID == id { contextTarget.pointID = nil }
             insertionError = nil
         } catch { insertionError = error.localizedDescription }
+    }
+
+    private func pointMark(_ point: CurvePoint, index: Int, selected: Bool, emphasized: Bool) -> some View {
+        ZStack {
+            Circle()
+                .fill(Color.accentColor.opacity(emphasized ? 0.16 : 0))
+                .frame(width: 26, height: 26)
+            Circle()
+                .stroke(Color.accentColor.opacity(selected ? 1 : 0), lineWidth: 1.5)
+                .frame(width: 21, height: 21)
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: selected || emphasized ? 11 : 9, height: selected || emphasized ? 11 : 9)
+                .overlay(Circle().stroke(.background, lineWidth: 2))
+        }
+        .animation(.snappy(duration: 0.14), value: selected)
+        .animation(.snappy(duration: 0.14), value: emphasized)
+        .allowsHitTesting(false)
+        .accessibilityElement()
+        .accessibilityLabel(L10n.tr("Curve point, %d degrees Celsius, %d RPM", Int(point.temperature), Int(point.rpm)))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { store.selectedPointID = point.id; focused = true }
+        .accessibilityAction(named: Text(L10n.tr("Delete point"))) { removePoint(point.id) }
+    }
+
+    @ViewBuilder private var readout: some View {
+        if let insertionError {
+            Text(insertionError)
+                .font(.system(size: 11))
+                .foregroundStyle(.red)
+                .frame(height: 24)
+        } else if let point = store.selectedPoint,
+                  let index = store.profile.points.firstIndex(where: { $0.id == point.id }) {
+            let unit = store.preferences.temperatureUnit
+            HStack(spacing: 9) {
+                Text(L10n.tr("Point %d", index + 1))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Text("\(unit.display(point.temperature), specifier: "%.0f")\(unit.symbol)")
+                Text(L10n.tr("%@ RPM", Int(point.rpm).formatted() as NSString))
+                Button { removePoint(point.id) } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(store.profile.points.count <= 2)
+                .help(L10n.tr("Delete point"))
+                .accessibilityLabel(L10n.tr("Delete point"))
+            }
+            .font(FanlineType.numeral(11, weight: .medium))
+            .padding(.leading, 10)
+            .padding(.trailing, 3)
+            .frame(height: 24)
+            .fanlinePanel(cornerRadius: 12)
+        }
+    }
+
+    private func tooltip(for point: CurvePoint, in transform: PlotTransform) -> some View {
+        let position = transform.position(point)
+        let unit = store.preferences.temperatureUnit
+        return HStack(spacing: 6) {
+            Text("\(unit.display(point.temperature), specifier: "%.0f")\(unit.symbol)")
+            Text(verbatim: "·").foregroundStyle(.tertiary)
+            Text(L10n.tr("%@ RPM", Int(point.rpm).formatted() as NSString))
+        }
+        .font(FanlineType.numeral(11))
+        .padding(.horizontal, 9)
+        .frame(height: 24)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+        .fixedSize()
+        .position(x: min(transform.size.width - 62, max(62, position.x)),
+                  y: position.y < 44 ? position.y + 30 : position.y - 30)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func grid(_ transform: PlotTransform) -> some View {
@@ -196,29 +311,74 @@ struct CurveChart: View {
             ForEach(minorRPMs, id: \.self) { rpm in
                 let y = transform.position(CurvePoint(temperature: temperatureRange.lowerBound, rpm: rpm)).y
                 Path { path in path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: transform.size.width, y: y)) }
-                    .stroke(Color.primary.opacity(0.025), lineWidth: 1)
+                    .stroke(Color.primary.opacity(0.03), lineWidth: 1)
             }
             ForEach(majorRPMs, id: \.self) { rpm in
                 let y = transform.position(CurvePoint(temperature: temperatureRange.lowerBound, rpm: rpm)).y
                 Path { path in path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: transform.size.width, y: y)) }
-                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
-                Text(Int(rpm).formatted()).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
-                    .frame(width: 54, alignment: .trailing).position(x: -34, y: y)
+                    .stroke(Color.primary.opacity(0.09), lineWidth: 1)
+                Text(Int(rpm).formatted()).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.secondary)
+                    .frame(width: 54, alignment: .trailing).position(x: -36, y: y)
             }
             ForEach(minorTemperatures, id: \.self) { temperature in
-                let x = transform.position(CurvePoint(temperature: temperature, rpm: 0)).x
+                let x = transform.x(temperature)
                 Path { path in path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: transform.size.height)) }
-                    .stroke(Color.primary.opacity(0.025), lineWidth: 1)
+                    .stroke(Color.primary.opacity(0.03), lineWidth: 1)
             }
             ForEach(majorTemperatures, id: \.self) { temperature in
-                let x = transform.position(CurvePoint(temperature: temperature, rpm: 0)).x
+                let x = transform.x(temperature)
                 Path { path in path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: transform.size.height)) }
-                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                    .stroke(Color.primary.opacity(0.09), lineWidth: 1)
                 Text("\(store.preferences.temperatureUnit.display(temperature), specifier: "%.0f")")
-                    .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
-                    .position(x: x, y: transform.size.height + 17)
+                    .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.secondary)
+                    .position(x: x, y: transform.size.height + 15)
+                    // The live temperature label takes this slot while it is nearby.
+                    .opacity(liveTemperature.map { abs(transform.x($0) - x) < 30 } == true ? 0 : 1)
             }
         }.accessibilityHidden(true).allowsHitTesting(false)
+    }
+
+    private var liveTemperature: Double? {
+        guard let temperature = store.snapshot?.temperature, temperatureRange.contains(temperature) else { return nil }
+        return temperature
+    }
+
+    /// The machine's current temperature, drawn beneath the curve.
+    @ViewBuilder private func liveGuide(_ transform: PlotTransform) -> some View {
+        if let temperature = liveTemperature {
+            let x = transform.x(temperature)
+            Path { path in
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: transform.size.height))
+            }
+            .stroke(Color.primary.opacity(0.34), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// Where this curve would run the fans right now, with its axis label.
+    @ViewBuilder private func liveMarker(_ transform: PlotTransform) -> some View {
+        if let temperature = liveTemperature {
+            let position = transform.position(CurvePoint(temperature: temperature, rpm: store.profile.rpm(at: temperature)))
+            Group {
+                Circle()
+                    .fill(Color.primary)
+                    .frame(width: 7, height: 7)
+                    .overlay(Circle().stroke(.background, lineWidth: 1.5))
+                    .position(position)
+                Text(store.currentTemperature)
+                    .font(FanlineType.numeral(10))
+                    .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                    .padding(.horizontal, 5)
+                    .frame(height: 16)
+                    .background(Color.primary.opacity(0.86), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .fixedSize()
+                    .position(x: position.x, y: transform.size.height + 15)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 
     private func selectionGuides(for point: CurvePoint, in transform: PlotTransform) -> some View {
@@ -245,12 +405,12 @@ struct CurveChart: View {
                 path.addLine(to: CGPoint(x: first.x, y: transform.size.height))
                 path.closeSubpath()
             }.fill(LinearGradient(
-                colors: [Color.accentColor.opacity(0.22), Color.accentColor.opacity(0.015)],
+                colors: [Color.accentColor.opacity(0.24), Color.accentColor.opacity(0.02)],
                 startPoint: .top,
                 endPoint: .bottom
             ))
             Path { path in path.addLines(points) }
-                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
         }.accessibilityHidden(true).allowsHitTesting(false)
     }
 }
@@ -259,27 +419,45 @@ private struct PlotTransform {
     let size: CGSize
     let temperatures: ClosedRange<Double>
     let maximumRPM: Double
+    func x(_ temperature: Double) -> CGFloat {
+        (temperature - temperatures.lowerBound) / (temperatures.upperBound - temperatures.lowerBound) * size.width
+    }
     func position(_ point: CurvePoint) -> CGPoint {
-        CGPoint(x: (point.temperature - temperatures.lowerBound) / (temperatures.upperBound - temperatures.lowerBound) * size.width,
-                y: (1 - point.rpm / maximumRPM) * size.height)
+        CGPoint(x: x(point.temperature), y: (1 - point.rpm / maximumRPM) * size.height)
     }
     func temperature(_ x: Double) -> Double { temperatures.lowerBound + x / size.width * (temperatures.upperBound - temperatures.lowerBound) }
     func rpm(_ y: Double) -> Double { min(10_000, max(0, (1 - y / size.height) * maximumRPM)) }
 }
 
+/// A profile's shape at a glance; `marker` places the live temperature on it.
 struct CurveThumbnail: View {
     let profile: FanProfile
     var selected = false
+    var marker: Double?
+
     var body: some View {
         GeometryReader { geometry in
             let maxRPM = max(6000, profile.points.map(\.rpm).max() ?? 6000)
-            let points = profile.points.map { point in
-                CGPoint(x: (point.temperature - 20) / 90 * geometry.size.width,
-                        y: (1 - point.rpm / maxRPM) * (geometry.size.height - 6) + 3)
+            let place = { (temperature: Double, rpm: Double) in
+                CGPoint(x: 1.5 + min(1, max(0, (temperature - 20) / 90)) * (geometry.size.width - 3),
+                        y: (1 - rpm / maxRPM) * (geometry.size.height - 5) + 2.5)
             }
-            Path { $0.addLines(points) }.stroke(selected ? Color.accentColor : .secondary, lineWidth: 1.6)
-            ForEach(Array(points.enumerated()), id: \.offset) { _, point in
-                Circle().fill(selected ? Color.accentColor : .secondary).frame(width: 4.5, height: 4.5).position(point)
+            let points = profile.points.map { place($0.temperature, $0.rpm) }
+            let tint = selected ? Color.accentColor : Color.secondary
+            Path { path in
+                guard let first = points.first, let last = points.last else { return }
+                // Speeds hold flat outside the outermost points, as the controller does.
+                path.move(to: CGPoint(x: 1.5, y: first.y))
+                path.addLines(points)
+                path.addLine(to: CGPoint(x: geometry.size.width - 1.5, y: last.y))
+            }
+            .stroke(tint, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            if let marker, marker.isFinite {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 5, height: 5)
+                    .overlay(Circle().stroke(.background, lineWidth: 1))
+                    .position(place(marker, profile.rpm(at: marker)))
             }
         }.accessibilityHidden(true).allowsHitTesting(false)
     }

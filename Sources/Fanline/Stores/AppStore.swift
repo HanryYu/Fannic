@@ -17,7 +17,15 @@ import FanlineHardware
     }
     var message: String?
     var error: String?
-    var snapshot: HardwareSnapshot?
+    var snapshot: HardwareSnapshot? {
+        didSet {
+            guard let snapshot, snapshot != oldValue else { return }
+            recordTelemetry(snapshot)
+        }
+    }
+    /// Recent readings for trend displays; bounded by `historyWindow`.
+    private(set) var history: [TelemetrySample] = []
+    static let historyWindow: TimeInterval = 300
     private var rawControlTitle = "Not controlling"
     var controlTitle: String {
         get {
@@ -78,6 +86,12 @@ import FanlineHardware
         }
     }
     var pendingProfileID: UUID? { pendingActivation?.profile.id }
+    /// True when readings exist and nothing but macOS is driving the fans.
+    var systemAutomaticActive: Bool {
+        guard let snapshot, snapshot.mode != "manual" else { return false }
+        return activeProfile == nil && overrideRPM == nil && pendingActivation == nil
+            && !isPreparingControl && !isRecoveringControl
+    }
     var controlSetupIssue: String? { serviceManager.controlSetupIssue }
     let serviceManager: any AppServiceManaging
     let persistence: ProfilePersistence
@@ -138,6 +152,12 @@ import FanlineHardware
         case .speed:
             return currentFanSpeed
         }
+    }
+
+    func recordTelemetry(_ snapshot: HardwareSnapshot, at time: Date = Date()) {
+        let speeds = snapshot.fans.map(\.actualRPM).filter { $0.isFinite && $0 >= 0 }
+        history.append(TelemetrySample(time: time, temperature: snapshot.temperature, rpm: speeds.max()))
+        history.removeAll { time.timeIntervalSince($0.time) > Self.historyWindow }
     }
 
     func select(_ id: UUID) {
@@ -683,6 +703,12 @@ import FanlineHardware
         }
         connection.invalidate()
     }
+}
+
+struct TelemetrySample: Equatable {
+    let time: Date
+    let temperature: Double?
+    let rpm: Double?
 }
 
 enum CurvePointEditError: LocalizedError {

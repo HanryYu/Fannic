@@ -1,6 +1,5 @@
 // English source keys are stable; do not translate user data or protocol values.
 "%@ RPM" = "%@ RPM";
-"%@ active" = "%@ 已启用";
 "%@ copy" = "%@ 副本";
 "%@ is now running." = "%@ 已开始运行。";
 "%@, %@" = "%@，%@";
@@ -67,7 +66,6 @@
 "Curve active" = "曲线已启用";
 "Curve editing and read-only monitoring remain available." = "仍可编辑曲线并使用只读监控。";
 "Curve point, %d degrees Celsius, %d RPM" = "曲线点，%d 摄氏度，%d RPM";
-"Curve profiles" = "曲线配置";
 "Delete" = "删除";
 "Delete %@?" = "删除“%@”？";
 "Delete point" = "删除节点";
@@ -118,7 +116,6 @@
 "Hide both" = "全部隐藏";
 "Icon" = "图标";
 "Import Profiles…" = "导入配置…";
-"Import or export profiles" = "导入或导出配置";
 "Import profiles…" = "导入配置…";
 "Import would exceed the limit of 64 profiles." = "导入后将超出 64 个配置的上限。";
 "Imported %d profiles." = "已导入 %d 个配置。";
@@ -163,7 +160,6 @@
 "Profile documents require 1...%@ profiles; received %@." = "配置文件文档必须包含 1 到 %@ 个配置；当前为 %@ 个。";
 "Profile files must be smaller than 1 MB." = "配置文件必须小于 1 MB。";
 "Profile identifier %@ appears more than once." = "配置标识符 %@ 出现多次。";
-"Profile library" = "配置库";
 "Profile loading and recovery backup both failed. %@" = "无法加载配置文件，也无法创建恢复备份。%@";
 "Profile name" = "配置名称";
 "Profile name must be at most %@ characters; received %@." = "配置名称最多可包含 %@ 个字符；当前为 %@ 个。";
@@ -196,7 +192,6 @@
 "Runs until you restore System Automatic or a safety recovery occurs." = "持续运行，直到你恢复系统自动控制或触发安全恢复。";
 "SMC did not confirm automatic mode after restore" = "恢复后 SMC 未确认自动模式。";
 "Saved changes haven’t been applied." = "已保存的更改尚未应用。";
-"Select a profile to activate it" = "选择要启用的配置";
 "Selected point" = "所选点";
 "Sensor & limits" = "传感器与限制";
 "Service unavailable" = "服务不可用";
@@ -204,7 +199,6 @@
 "Set a temporary fixed speed and choose when automatic control resumes" = "设置临时固定转速，并选择恢复自动控制的时间";
 "Settings" = "设置";
 "Settings (⌘,)" = "设置（⌘,）";
-"Settings…" = "设置…";
 "Show" = "显示";
 "Show Fanline in" = "Fannic 显示位置";
 "Shows the current built-in temperature reading. Source: %@." = "显示当前内置温度读数。来源：%@。";
@@ -226,7 +220,6 @@
 "Temperature source" = "温度来源";
 "Temperature source and supported fan speeds" = "温度来源和支持的风扇转速";
 "Temperature units" = "温度单位";
-"Temperature: %@" = "温度：%@";
 "Temporary control" = "临时控制";
 "Temporary fixed speed" = "临时固定转速";
 "Temporary speed" = "临时转速";
@@ -326,7 +319,6 @@
 "unmanaged" = "未接管";
 "unsupported" = "不支持";
 "Profile: %@" = "配置：%@";
-"Fan speed: %@" = "风扇转速：%@";
 "No speed presets. Add one below." = "尚无转速预设，请在下方添加。";
 "Remove speed preset" = "移除转速预设";
 "Customize the speeds available in the menu. Changes do not start fan control." = "自定义菜单中的转速选项。修改预设不会启动风扇控制。";
@@ -338,3 +330,9 @@
 "That RPM is outside the shared fan range." = "此转速超出所有风扇共同支持的范围。";
 "Changing this does not start control. The timer starts when a fixed speed is confirmed." = "更改此选项不会启动风扇控制。确认固定转速后计时器才会开始。";
 "Temporary speed menu" = "临时转速菜单";
+"Managed by macOS" = "由 macOS 自动管理";
+"Fan control" = "风扇控制";
+"Fan %d" = "风扇 %d";
+"Temperature · last 5 minutes" = "温度 · 近 5 分钟";
+"Auto" = "自动";
+"Unapplied changes" = "更改尚未应用";

@@ -39,14 +39,15 @@ import FanlineCore
                 else if !store.preferences.appVisibility.showsMenuBar { store.preferences.appVisibility = .menuBarOnly }
             }
         )) {
-            MenuBarView(store: store).environment(\.locale, store.preferences.language.locale)
+            MenuBarView(store: store, mainWindow: { [delegate] in delegate.mainWindow })
+                .environment(\.locale, store.preferences.language.locale)
         } label: {
             Image(nsImage: MenuBarFanIcon.image)
                 .renderingMode(.template)
                 .frame(width: 18, height: 18)
                 .accessibilityLabel("Fannic")
             if !store.menuBarText.isEmpty { Text(store.menuBarText) }
-        }.menuBarExtraStyle(.menu)
+        }.menuBarExtraStyle(.window)
     }
 }
 

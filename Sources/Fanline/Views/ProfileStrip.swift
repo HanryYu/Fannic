@@ -48,15 +48,6 @@ struct ProfileStrip: View {
                 }
                 .help(L10n.tr("Settings (⌘,)"))
                 Spacer(minLength: 0)
-                Menu {
-                    Button(L10n.tr("Import Profiles…")) { guard ProfileEditCommit.send(for: store) else { return }; store.importProfiles() }
-                    Button(L10n.tr("Export Profiles…")) { guard ProfileEditCommit.send(for: store) else { return }; store.exportProfiles() }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .frame(width: 22, height: 22)
-                }
-                .help(L10n.tr("Import or export profiles"))
-                .accessibilityLabel(L10n.tr("Profile library"))
             }
             .buttonStyle(.borderless)
             .font(.system(size: 11))
@@ -72,10 +63,10 @@ struct ProfileStrip: View {
             guard ProfileEditCommit.send(for: store) else { return }; store.requestProfileActivation(profile.id)
             focusedProfileID = profile.id
         } label: {
-            HStack(spacing: 9) {
-                Image(systemName: "slider.horizontal.3")
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                    .frame(width: 16)
+            HStack(spacing: 10) {
+                CurveThumbnail(profile: profile, selected: selected,
+                               marker: store.activeProfile?.id == profile.id ? store.snapshot?.temperature : nil)
+                    .frame(width: 34, height: 16)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(profile.name)
                         .font(.system(size: 12, weight: .medium))
@@ -87,15 +78,16 @@ struct ProfileStrip: View {
                             ? L10n.tr("Active")
                             : L10n.tr("%d points", profile.points.count))
                         .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(store.activeProfile?.id == profile.id && store.pendingProfileID != profile.id
+                                         ? AnyShapeStyle(Color.green) : AnyShapeStyle(.secondary))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 10)
             .frame(maxWidth: .infinity)
             .frame(height: 44)
-            .background(selected ? Color.accentColor.opacity(0.12) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 6))
+            .background(selected ? Color.accentColor.opacity(0.13) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

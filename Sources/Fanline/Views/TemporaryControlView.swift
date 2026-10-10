@@ -68,7 +68,7 @@ struct TemporaryControlView: View {
             }
             .font(.system(size: 12))
             .padding(16)
-            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+            .fanlinePanel()
             .disabled(applying)
             if let failure {
                 Label(failure, systemImage: "exclamationmark.circle")

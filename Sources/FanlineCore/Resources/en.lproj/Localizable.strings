@@ -1,6 +1,5 @@
 // English source keys are stable; do not translate user data or protocol values.
 "%@ RPM" = "%@ RPM";
-"%@ active" = "%@ active";
 "%@ copy" = "%@ copy";
 "%@ is now running." = "%@ is now running.";
 "%@, %@" = "%@, %@";
@@ -67,7 +66,6 @@
 "Curve active" = "Curve active";
 "Curve editing and read-only monitoring remain available." = "Curve editing and read-only monitoring remain available.";
 "Curve point, %d degrees Celsius, %d RPM" = "Curve point, %d degrees Celsius, %d RPM";
-"Curve profiles" = "Curve profiles";
 "Delete" = "Delete";
 "Delete %@?" = "Delete %@?";
 "Delete point" = "Delete point";
@@ -118,7 +116,6 @@
 "Hide both" = "Hide both";
 "Icon" = "Icon";
 "Import Profiles…" = "Import Profiles…";
-"Import or export profiles" = "Import or export profiles";
 "Import profiles…" = "Import profiles…";
 "Import would exceed the limit of 64 profiles." = "Import would exceed the limit of 64 profiles.";
 "Imported %d profiles." = "Imported %d profiles.";
@@ -163,7 +160,6 @@
 "Profile documents require 1...%@ profiles; received %@." = "Profile documents require 1...%@ profiles; received %@.";
 "Profile files must be smaller than 1 MB." = "Profile files must be smaller than 1 MB.";
 "Profile identifier %@ appears more than once." = "Profile identifier %@ appears more than once.";
-"Profile library" = "Profile library";
 "Profile loading and recovery backup both failed. %@" = "Profile loading and recovery backup both failed. %@";
 "Profile name" = "Profile name";
 "Profile name must be at most %@ characters; received %@." = "Profile name must be at most %@ characters; received %@.";
@@ -196,7 +192,6 @@
 "Runs until you restore System Automatic or a safety recovery occurs." = "Runs until you restore System Automatic or a safety recovery occurs.";
 "SMC did not confirm automatic mode after restore" = "SMC did not confirm automatic mode after restore";
 "Saved changes haven’t been applied." = "Saved changes haven’t been applied.";
-"Select a profile to activate it" = "Select a profile to activate it";
 "Selected point" = "Selected point";
 "Sensor & limits" = "Sensor & limits";
 "Service unavailable" = "Service unavailable";
@@ -204,7 +199,6 @@
 "Set a temporary fixed speed and choose when automatic control resumes" = "Set a temporary fixed speed and choose when automatic control resumes";
 "Settings" = "Settings";
 "Settings (⌘,)" = "Settings (⌘,)";
-"Settings…" = "Settings…";
 "Show" = "Show";
 "Show Fanline in" = "Show Fannic in";
 "Shows the current built-in temperature reading. Source: %@." = "Shows the current built-in temperature reading. Source: %@.";
@@ -226,7 +220,6 @@
 "Temperature source" = "Temperature source";
 "Temperature source and supported fan speeds" = "Temperature source and supported fan speeds";
 "Temperature units" = "Temperature units";
-"Temperature: %@" = "Temperature: %@";
 "Temporary control" = "Temporary control";
 "Temporary fixed speed" = "Temporary fixed speed";
 "Temporary speed" = "Temporary speed";
@@ -326,7 +319,6 @@
 "unmanaged" = "unmanaged";
 "unsupported" = "unsupported";
 "Profile: %@" = "Profile: %@";
-"Fan speed: %@" = "Fan speed: %@";
 "No speed presets. Add one below." = "No speed presets. Add one below.";
 "Remove speed preset" = "Remove speed preset";
 "Customize the speeds available in the menu. Changes do not start fan control." = "Customize the speeds available in the menu. Changes do not start fan control.";
@@ -338,3 +330,9 @@
 "That RPM is outside the shared fan range." = "That RPM is outside the shared fan range.";
 "Changing this does not start control. The timer starts when a fixed speed is confirmed." = "Changing this does not start control. The timer starts when a fixed speed is confirmed.";
 "Temporary speed menu" = "Temporary speed menu";
+"Managed by macOS" = "Managed by macOS";
+"Fan control" = "Fan control";
+"Fan %d" = "Fan %d";
+"Temperature · last 5 minutes" = "Temperature · last 5 minutes";
+"Auto" = "Auto";
+"Unapplied changes" = "Unapplied changes";

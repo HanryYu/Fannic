@@ -5,7 +5,7 @@ import AppKit
 /// The image is intentionally a template so macOS can tint it for the current
 /// menu bar appearance and selected state.
 enum MenuBarFanIcon {
-    static let image: NSImage = {
+    @MainActor static let image: NSImage = {
         // Materialized 1x/2x representations survive SwiftUI's status-item image
         // conversion without depending on an AppKit deferred drawing callback.
         let bundled = NSImage(size: NSSize(width: 18, height: 18))

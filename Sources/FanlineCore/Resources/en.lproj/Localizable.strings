@@ -124,7 +124,6 @@
 "Language" = "Language";
 "Launch Fanline at login" = "Launch Fannic at login";
 "Launch at login" = "Launch at login";
-"Launching Fanline never resumes custom fan control automatically." = "Launching Fannic never resumes custom fan control automatically.";
 "License" = "License";
 "Local only · No analytics · No network" = "Local only · No analytics · No network";
 "MIT · Open source" = "MIT · Open source";
@@ -336,3 +335,13 @@
 "Temperature · last 5 minutes" = "Temperature · last 5 minutes";
 "Auto" = "Auto";
 "Unapplied changes" = "Unapplied changes";
+"H:%@ L:%@" = "H:%@ L:%@";
+"Returned to System Automatic: %@" = "Returned to System Automatic: %@";
+"the Mac went to sleep" = "the Mac went to sleep";
+"the control service ended custom control" = "the control service ended custom control";
+"the control service stopped responding" = "the control service stopped responding";
+"Animate the icon" = "Animate the icon";
+"The fan in the menu bar turns with the measured fan speed." = "The fan in the menu bar turns with the measured fan speed.";
+"The badge shows what is running: A for System Automatic, a number for the profile's place in the list, M for a temporary speed." = "The badge shows what is running: A for System Automatic, a number for the profile's place in the list, M for a temporary speed.";
+"Resume my curve automatically" = "Resume my curve automatically";
+"After sleep, a relaunch, or a dropped connection, the curve you last chose is applied again. Choosing System Automatic yourself is always kept." = "After sleep, a relaunch, or a dropped connection, the curve you last chose is applied again. Choosing System Automatic yourself is always kept.";

@@ -3,9 +3,14 @@ import FanlineCore
 import FanlineHardware
 
 enum FanlineType {
-    /// Readouts share one rounded, fixed-width numeral face.
+    /// Readouts share one fixed-width numeral face.
     static func numeral(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
-        .system(size: size, weight: weight, design: .rounded).monospacedDigit()
+        .system(size: size, weight: weight).monospacedDigit()
+    }
+
+    /// Large, light figures for the reading a surface is about.
+    static func display(_ size: CGFloat) -> Font {
+        .system(size: size, weight: size >= 48 ? .thin : .light).monospacedDigit()
     }
 }
 
@@ -38,8 +43,6 @@ extension View {
 }
 
 enum FanlineReading {
-    static let temperatureRange: ClosedRange<Double> = 20...110
-
     static func fraction(_ value: Double, in range: ClosedRange<Double>) -> Double? {
         guard value.isFinite, range.upperBound > range.lowerBound else { return nil }
         return min(1, max(0, (value - range.lowerBound) / (range.upperBound - range.lowerBound)))
@@ -67,18 +70,48 @@ enum FanlineReading {
         value.isFinite && value >= 0 ? Int(value.rounded()).formatted() : missing
     }
 
-    /// Warm tints mark the temperatures where custom control backs off.
-    static func temperatureTint(_ celsius: Double?) -> Color {
-        guard let celsius else { return .accentColor }
-        if celsius >= 95 { return .red }
-        if celsius >= 85 { return .orange }
-        return .accentColor
+    static func degrees(_ celsius: Double?, in unit: TemperatureUnit) -> String {
+        guard let celsius, celsius.isFinite else { return missing }
+        return String(format: "%.0f°", unit.display(celsius))
+    }
+
+    /// The warmest and coolest readings in the recent history, like a day's high and low.
+    static func highLow(_ samples: [TelemetrySample], in unit: TemperatureUnit) -> String? {
+        let readings = samples.compactMap(\.temperature).filter(\.isFinite)
+        guard let low = readings.min(), let high = readings.max() else { return nil }
+        return L10n.tr("H:%@ L:%@", degrees(high, in: unit) as NSString, degrees(low, in: unit) as NSString)
+    }
+
+    static func speedHighLow(_ samples: [TelemetrySample]) -> String? {
+        let readings = samples.compactMap(\.rpm).filter(\.isFinite)
+        guard let low = readings.min(), let high = readings.max() else { return nil }
+        return L10n.tr("H:%@ L:%@", rpm(high) as NSString, rpm(low) as NSString)
+    }
+
+    static func temperatureSeries(_ samples: [TelemetrySample]) -> [SparklinePoint] {
+        samples.compactMap { sample in sample.temperature.map { SparklinePoint(time: sample.time, value: $0) } }
+    }
+
+    static func speedSeries(_ samples: [TelemetrySample]) -> [SparklinePoint] {
+        samples.compactMap { sample in sample.rpm.map { SparklinePoint(time: sample.time, value: $0) } }
+    }
+
+    /// A scrubbed reading with the moment it was taken.
+    static func stamped(_ reading: String, at time: Date, locale: Locale) -> String {
+        "\(reading) · \(time.formatted(Date.FormatStyle(date: .omitted, time: .standard).locale(locale)))"
+    }
+
+    static func thermalSymbol(_ state: String) -> String {
+        switch state {
+        case "nominal": "thermometer.low"
+        case "fair": "thermometer.medium"
+        default: "thermometer.high"
+        }
     }
 }
 
-private struct DialArc: Shape {
+private struct GaugeArc: Shape {
     var fraction: Double
-    var inset: CGFloat
 
     var animatableData: Double {
         get { fraction }
@@ -89,7 +122,7 @@ private struct DialArc: Shape {
         var path = Path()
         path.addArc(
             center: CGPoint(x: rect.midX, y: rect.midY),
-            radius: min(rect.width, rect.height) / 2 - inset,
+            radius: min(rect.width, rect.height) / 2,
             startAngle: .degrees(135),
             endAngle: .degrees(135 + 270 * min(1, max(0, fraction))),
             clockwise: false
@@ -98,164 +131,208 @@ private struct DialArc: Shape {
     }
 }
 
-private struct DialTicks: Shape {
-    var count = 30
-    var majorEvery = 5
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        let outer = min(rect.width, rect.height) / 2 - 0.5
-        for index in 0...count {
-            let angle = (135 + 270 * Double(index) / Double(count)) * .pi / 180
-            let length: CGFloat = index % majorEvery == 0 ? 4.5 : 2.5
-            path.move(to: CGPoint(x: center.x + cos(angle) * outer, y: center.y + sin(angle) * outer))
-            path.addLine(to: CGPoint(x: center.x + cos(angle) * (outer - length), y: center.y + sin(angle) * (outer - length)))
-        }
-        return path
-    }
-}
-
-/// A 270° instrument dial. `marker` shows a requested target on the same scale.
-struct DialGauge: View {
+/// A 270° ring gauge around its content. `marker` shows a requested target on the same scale.
+struct ArcGauge<Center: View>: View {
     let fraction: Double?
     var marker: Double?
-    var tint: Color = .accentColor
-    let value: String
-    let unit: String
+    var lineWidth: CGFloat = 3.5
+    @ViewBuilder let center: Center
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            DialTicks().stroke(Color.primary.opacity(0.20), lineWidth: 1)
-            DialArc(fraction: 1, inset: 10)
-                .stroke(Color.primary.opacity(0.09), style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
-            DialArc(fraction: fraction ?? 0, inset: 10)
-                .stroke(
-                    AngularGradient(colors: [tint.opacity(0.5), tint], center: .center,
-                                    startAngle: .degrees(120), endAngle: .degrees(120 + 285 * max(0.2, fraction ?? 0))),
-                    style: StrokeStyle(lineWidth: 4.5, lineCap: .round)
-                )
+            GaugeArc(fraction: 1)
+                .stroke(Color.white.opacity(0.18), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            GaugeArc(fraction: fraction ?? 0)
+                .stroke(Color.white, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .opacity(fraction == nil ? 0 : 1)
                 .animation(reduceMotion ? nil : .smooth(duration: 0.5), value: fraction)
             if let marker {
                 GeometryReader { geometry in
-                    let radius = min(geometry.size.width, geometry.size.height) / 2 - 10
-                    let angle = (135 + 270 * marker) * .pi / 180
+                    let radius = min(geometry.size.width, geometry.size.height) / 2
+                    let angle = (135 + 270 * min(1, max(0, marker))) * .pi / 180
                     Capsule()
-                        .fill(Color.primary.opacity(0.85))
-                        .frame(width: 2, height: 9)
+                        .fill(Color.white)
+                        .frame(width: 2, height: lineWidth + 5)
                         .rotationEffect(.radians(angle + .pi / 2))
                         .position(x: geometry.size.width / 2 + cos(angle) * radius,
                                   y: geometry.size.height / 2 + sin(angle) * radius)
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.5), value: marker)
                 }
             }
-            VStack(spacing: 0) {
-                Text(value)
-                    .font(FanlineType.numeral(19))
-                    .foregroundStyle(fraction == nil ? .secondary : .primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .contentTransition(.numericText())
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: value)
-                Text(unit)
-                    .font(.system(size: 9, weight: .semibold))
-                    .tracking(0.6)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 18)
+            center
         }
+        .padding(lineWidth / 2 + 2.5)
         .aspectRatio(1, contentMode: .fit)
         .accessibilityHidden(true)
     }
 }
 
-/// A hairline level meter for compact readouts.
-struct LevelBar: View {
+/// A rotor that turns faster as the fan nears its top speed, and rests when the fan does.
+struct FanRotor: View {
     let fraction: Double?
-    var tint: Color = .accentColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var clock = SpinClock()
+
+    @MainActor private final class SpinClock {
+        private var angle = 0.0
+        private var last: Date?
+
+        func angle(at date: Date, turnsPerSecond: Double) -> Double {
+            // A long pause must not turn into one large jump.
+            let elapsed = min(0.1, max(0, last.map(date.timeIntervalSince) ?? 0))
+            last = date
+            angle = (angle + elapsed * turnsPerSecond * 360).truncatingRemainder(dividingBy: 360)
+            return angle
+        }
+    }
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.10))
-                Capsule().fill(tint)
-                    .frame(width: max(3, geometry.size.width * (fraction ?? 0)))
-                    .opacity(fraction == nil ? 0 : 1)
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.5), value: fraction)
+        let turnsPerSecond = fraction.map { $0 > 0 ? 0.25 + $0 * 1.25 : 0 } ?? 0
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: turnsPerSecond == 0 || reduceMotion)) { context in
+            GeometryReader { geometry in
+                Image(systemName: "fan.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .rotationEffect(.degrees(clock.angle(at: context.date, turnsPerSecond: turnsPerSecond)))
+                    .frame(width: geometry.size.width, height: geometry.size.height)
             }
         }
-        .frame(height: 3)
+        .foregroundStyle(Color.white.opacity(fraction == nil ? 0.4 : 0.92))
         .accessibilityHidden(true)
     }
 }
 
-/// Recent temperature on a time axis; gaps in sampling stay proportional.
-struct TemperatureTrend: View {
-    let samples: [TelemetrySample]
-    let window: TimeInterval
-    let unit: TemperatureUnit
-
-    private var readings: [(time: Date, value: Double)] {
-        samples.compactMap { sample in sample.temperature.map { (sample.time, $0) } }
-    }
+/// One fan as a card: measured speed, supported range, and how hard it is working.
+/// Given `history`, the card widens to carry the fan's recent speed as well.
+struct FanTile: View {
+    let fan: FanReading
+    var history: [TelemetrySample]?
+    /// Cards in a fixed-height row stretch to match their neighbours.
+    var fillsHeight = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
+    @State private var scrub: SparklinePoint?
 
     var body: some View {
-        let readings = readings
-        let low = readings.map(\.value).min()
-        let high = readings.map(\.value).max()
-        HStack(spacing: 8) {
-            VStack(alignment: .trailing) {
-                Text(label(high))
-                Spacer(minLength: 0)
-                Text(label(low))
+        let speed = FanlineReading.rpm(fan.actualRPM)
+        let range = "\(FanlineReading.rpm(fan.minRPM))–\(FanlineReading.rpm(fan.maxRPM))"
+        VStack(alignment: .leading, spacing: 7) {
+            TileHeader(title: FanlineReading.name(of: fan), systemImage: "wind")
+            HStack(spacing: 9) {
+                ArcGauge(fraction: FanlineReading.fraction(of: fan), marker: FanlineReading.targetFraction(of: fan)) {
+                    FanRotor(fraction: FanlineReading.fraction(of: fan)).padding(8)
+                }
+                .frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(speed)
+                        .font(FanlineType.numeral(20, weight: .regular))
+                        .minimumScaleFactor(0.6)
+                        .contentTransition(.numericText())
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: speed)
+                    Text(L10n.tr("RPM"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .tracking(0.5)
+                        .foregroundStyle(Ink.secondary)
+                }
+                .fixedSize(horizontal: history != nil, vertical: false)
+                if let history {
+                    Sparkline(points: FanlineReading.speedSeries(history), window: AppStore.historyWindow, scrub: $scrub)
+                        .frame(height: 36)
+                        .padding(.leading, 6)
+                } else {
+                    Spacer(minLength: 0)
+                }
             }
-            .font(.system(size: 9.5).monospacedDigit())
-            .foregroundStyle(.tertiary)
-            .frame(width: 24, alignment: .trailing)
-            GeometryReader { geometry in
-                let points = plot(readings, in: geometry.size, low: low, high: high)
-                ZStack {
+            HStack(spacing: 8) {
+                Text(range)
+                    .foregroundStyle(Ink.tertiary)
+                if let history {
+                    Spacer(minLength: 0)
+                    Text(scrub.map { FanlineReading.stamped(FanlineReading.rpm($0.value), at: $0.time, locale: locale) }
+                         ?? FanlineReading.speedHighLow(history) ?? "")
+                        .foregroundStyle(Ink.secondary)
+                }
+            }
+            .font(.system(size: 10).monospacedDigit())
+        }
+        .lineLimit(1)
+        .padding(11)
+        .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
+        .fanlineTile()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(FanlineReading.name(of: fan))
+        .accessibilityValue("\(speed) \(L10n.tr("RPM")), \(range)")
+    }
+}
+
+struct SparklinePoint: Equatable {
+    let time: Date
+    let value: Double
+}
+
+/// A recent series on a time axis; gaps in sampling stay proportional.
+/// Resting the pointer on it reports the reading at that moment through `scrub`.
+struct Sparkline: View {
+    let points: [SparklinePoint]
+    let window: TimeInterval
+    @Binding var scrub: SparklinePoint?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let plotted = plot(in: geometry.size)
+            let scrubbed = scrub.flatMap { target in points.firstIndex(of: target) }.map { plotted[$0] }
+            ZStack {
+                if plotted.count > 1, let first = plotted.first, let last = plotted.last {
                     Path { path in
-                        for y in [0.5, geometry.size.height - 0.5] {
-                            path.move(to: CGPoint(x: 0, y: y))
-                            path.addLine(to: CGPoint(x: geometry.size.width, y: y))
-                        }
+                        path.addLines(plotted)
+                        path.addLine(to: CGPoint(x: last.x, y: geometry.size.height))
+                        path.addLine(to: CGPoint(x: first.x, y: geometry.size.height))
+                        path.closeSubpath()
                     }
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-                    if points.count > 1, let first = points.first, let last = points.last {
-                        Path { path in
-                            path.addLines(points)
-                            path.addLine(to: CGPoint(x: last.x, y: geometry.size.height))
-                            path.addLine(to: CGPoint(x: first.x, y: geometry.size.height))
-                            path.closeSubpath()
-                        }
-                        .fill(LinearGradient(colors: [Color.accentColor.opacity(0.24), Color.accentColor.opacity(0.02)],
-                                             startPoint: .top, endPoint: .bottom))
-                        Path { $0.addLines(points) }
-                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                    .fill(LinearGradient(colors: [Color.white.opacity(0.24), Color.white.opacity(0)],
+                                         startPoint: .top, endPoint: .bottom))
+                    Path { $0.addLines(plotted) }
+                        .stroke(Color.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                } else {
+                    Path { path in
+                        path.move(to: CGPoint(x: 0, y: geometry.size.height / 2))
+                        path.addLine(to: CGPoint(x: geometry.size.width, y: geometry.size.height / 2))
                     }
-                    if let last = points.last {
-                        Circle().fill(Color.accentColor).frame(width: 5, height: 5).position(last)
+                    .stroke(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                }
+                if let scrubbed {
+                    Path { path in
+                        path.move(to: CGPoint(x: scrubbed.x, y: 0))
+                        path.addLine(to: CGPoint(x: scrubbed.x, y: geometry.size.height))
                     }
+                    .stroke(Color.white.opacity(0.4), lineWidth: 1)
+                }
+                if let mark = scrubbed ?? plotted.last {
+                    Circle().fill(Color.white).frame(width: 5, height: 5).position(mark)
+                }
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    scrub = plotted.indices.min { abs(plotted[$0].x - location.x) < abs(plotted[$1].x - location.x) }
+                        .map { points[$0] }
+                case .ended:
+                    scrub = nil
                 }
             }
         }
         .accessibilityHidden(true)
     }
 
-    private func label(_ celsius: Double?) -> String {
-        guard let celsius else { return "—" }
-        return String(format: "%.0f°", unit.display(celsius))
-    }
-
-    private func plot(_ readings: [(time: Date, value: Double)], in size: CGSize, low: Double?, high: Double?) -> [CGPoint] {
-        guard let low, let high, let latest = readings.last?.time, size.width > 0, size.height > 6 else { return [] }
+    private func plot(in size: CGSize) -> [CGPoint] {
+        guard let low = points.map(\.value).min(), let high = points.map(\.value).max(),
+              let latest = points.last?.time, size.width > 0, size.height > 6 else { return [] }
         let span = max(1, high - low)
-        return readings.map { reading in
-            let age = latest.timeIntervalSince(reading.time)
-            let level = high == low ? 0.5 : (reading.value - low) / span
+        return points.map { point in
+            let age = latest.timeIntervalSince(point.time)
+            let level = high == low ? 0.5 : (point.value - low) / span
             return CGPoint(x: size.width - 3 - CGFloat(min(1, max(0, age / window))) * (size.width - 3),
                            y: 3 + CGFloat(1 - level) * (size.height - 6))
         }

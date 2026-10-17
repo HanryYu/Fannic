@@ -5,36 +5,79 @@ import AppKit
 /// The image is intentionally a template so macOS can tint it for the current
 /// menu bar appearance and selected state.
 enum MenuBarFanIcon {
-    static let image: NSImage = {
-        // Materialized 1x/2x representations survive SwiftUI's status-item image
-        // conversion without depending on an AppKit deferred drawing callback.
-        let bundled = NSImage(size: NSSize(width: 18, height: 18))
-        for name in ["FannicMenuBarTemplate", "FannicMenuBarTemplate@2x"] {
-            if let url = Bundle.main.url(forResource: name, withExtension: "png"),
-               let data = try? Data(contentsOf: url),
-               let representation = NSBitmapImageRep(data: data) {
-                representation.size = NSSize(width: 18, height: 18)
-                bundled.addRepresentation(representation)
-            }
-        }
-        if !bundled.representations.isEmpty {
-            bundled.isTemplate = true
-            bundled.accessibilityDescription = "Fannic"
-            return bundled
-        }
+    /// The four blades repeat every quarter turn, so this many frames cover every rotor position.
+    static let rotorSteps = 30
+    private static let iconSide: CGFloat = 18
+    private static let badgeSide: CGFloat = 9.5
 
-        // Vector fallback for previews and the standalone asset exporters.
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+    private struct Frame: Hashable {
+        let step: Int
+        let badge: String?
+    }
+
+    @MainActor private static var frames: [Frame: NSImage] = [:]
+
+    /// The status item image for one rotor position, with the running choice as a corner badge.
+    @MainActor static func image(step: Int = 0, badge: String? = nil) -> NSImage {
+        let frame = Frame(step: ((step % rotorSteps) + rotorSteps) % rotorSteps, badge: badge)
+        if let cached = frames[frame] { return cached }
+        let image = render(frame)
+        frames[frame] = image
+        return image
+    }
+
+    /// Materialized 1x/2x representations survive SwiftUI's status-item image
+    /// conversion without depending on an AppKit deferred drawing callback.
+    private static func render(_ frame: Frame) -> NSImage {
+        // The badge hangs past the housing's corner instead of covering a blade.
+        let size = NSSize(width: frame.badge == nil ? iconSide : iconSide + 5, height: iconSide)
+        let image = NSImage(size: size)
+        for scale in [1, 2] as [CGFloat] {
+            guard let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ), let context = NSGraphicsContext(bitmapImageRep: bitmap) else { continue }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            context.cgContext.scaleBy(x: scale, y: scale)
             NSColor.black.setFill()
-            makePath(in: rect).fill()
-            return true
+            makePath(in: NSRect(x: 0, y: 0, width: iconSide, height: iconSide),
+                     rotation: -CGFloat(frame.step) / CGFloat(rotorSteps) * .pi / 2).fill()
+            if let badge = frame.badge { drawBadge(badge, canvas: size, in: context.cgContext) }
+            context.flushGraphics()
+            NSGraphicsContext.restoreGraphicsState()
+            bitmap.size = size
+            image.addRepresentation(bitmap)
         }
         image.isTemplate = true
+        image.accessibilityDescription = "Fannic"
         return image
-    }()
+    }
+
+    /// A solid tile with the glyph cut out of it stays legible at any menu bar tint.
+    private static func drawBadge(_ glyph: String, canvas: NSSize, in context: CGContext) {
+        let tile = CGRect(x: canvas.width - badgeSide, y: 0, width: badgeSide, height: badgeSide)
+        context.setBlendMode(.destinationOut)
+        context.addPath(CGPath(roundedRect: tile.insetBy(dx: -1.25, dy: -1.25), cornerWidth: 3.8, cornerHeight: 3.8, transform: nil))
+        context.fillPath()
+        context.setBlendMode(.normal)
+        context.addPath(CGPath(roundedRect: tile, cornerWidth: 2.6, cornerHeight: 2.6, transform: nil))
+        context.fillPath()
+
+        let base = NSFont.systemFont(ofSize: 8, weight: .heavy)
+        let font = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 8) } ?? base
+        let text = NSAttributedString(string: glyph, attributes: [.font: font, .foregroundColor: NSColor.black])
+        let width = text.size().width
+        context.setBlendMode(.destinationOut)
+        text.draw(at: NSPoint(x: tile.midX - width / 2, y: tile.midY - font.capHeight / 2 + font.descender))
+        context.setBlendMode(.normal)
+    }
 
     /// Builds a rounded housing and four broad swept blades for the status item.
-    static func makePath(in rect: NSRect) -> NSBezierPath {
+    /// `rotation` turns the blades and hub inside the fixed housing. The blades
+    /// lean counter-clockwise, so a turning fan runs the other way: negative angles.
+    static func makePath(in rect: NSRect, rotation: CGFloat = 0) -> NSBezierPath {
         let path = NSBezierPath()
         path.windingRule = .nonZero
         let scale = min(rect.width, rect.height) / 100
@@ -54,7 +97,7 @@ enum MenuBarFanIcon {
                                  xRadius: 13 * scale, yRadius: 13 * scale).reversed)
 
         for blade in 0..<4 {
-            let angle = Double(blade) * 2 * .pi / 4
+            let angle = Double(blade) * 2 * .pi / 4 + Double(rotation)
             let cosine = cos(angle)
             let sine = sin(angle)
 

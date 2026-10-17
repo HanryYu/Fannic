@@ -303,6 +303,24 @@ public final class FanlineHelperEngine: @unchecked Sendable {
                 throw FanlineIPCError.invalidRequest("profile produced no safe target for every fan")
             }
 
+            // An edit to the curve that is already running keeps the confirmed
+            // manual mode: only its controllers and targets change, through
+            // the same write and read-back as a regular curve refresh.
+            if managed, mode == "profile", pendingControl == nil, activeProfile?.id == validated.id {
+                let targets = try setFansLocked(targets: initialTargets, fans: snapshot.fans)
+                let verified = try verifyManualLocked(expectedTargets: targets)
+                activeProfile = validated
+                lastAppliedTargets = targets
+                curveControllers = controllers
+                lastCurveTickUptime = clock.uptimeNanoseconds()
+                heartbeatDeadline = deadline(after: heartbeatTimeout)
+                lastError = nil
+                guard persistLocked() else {
+                    throw FanlineIPCError.hardwareFailure("managed marker could not be persisted")
+                }
+                return reply(snapshot: verified)
+            }
+
             if operations.setFirmwareHandoff != nil {
                 let pending = PendingControl.profile(profile: validated,
                                                      controllers: controllers,

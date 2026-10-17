@@ -55,7 +55,7 @@ struct CurveTable: View {
             if let summaryError = draft.summaryError {
                 Text(summaryError)
                     .font(.system(size: 10))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Ink.warning)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
@@ -192,7 +192,7 @@ struct CurveTable: View {
             .padding(.top, 1)
         }
         .padding(.vertical, 5)
-        .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
     }
 
     private func valueInput(
@@ -219,17 +219,17 @@ struct CurveTable: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 28)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
             .overlay {
                 RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(Color.primary.opacity(focusedField == field ? 0.42 : 0.12),
+                    .strokeBorder(Color.white.opacity(focusedField == field ? 0.6 : 0.12),
                                   lineWidth: focusedField == field ? 1.5 : 0.5)
                     .allowsHitTesting(false)
             }
             if let error {
                 Text(error)
                     .font(.system(size: 11))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Ink.warning)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(error)
             }

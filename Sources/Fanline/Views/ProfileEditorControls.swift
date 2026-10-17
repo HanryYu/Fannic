@@ -40,7 +40,7 @@ struct ProfileEditorHeader<Accessory: View>: View {
                     .accessibilityLabel(L10n.tr("Profile name"))
                 Text(L10n.tr("Temperature curve · %d points", store.profile.points.count))
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Ink.secondary)
             }
             Spacer(minLength: 0)
             accessory
@@ -109,69 +109,77 @@ struct ProfileEditorHeader<Accessory: View>: View {
     }
 }
 
-/// Live readings and the control actions share one strip along the window's base.
+/// Live readings and the fan-wide actions as a row of cards beneath the editor.
 struct ControlDeck: View {
     @Bindable var store: AppStore
     @State private var showTemporarySpeed = false
 
-    var body: some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 9) {
-                Circle().fill(statusColor).frame(width: 7, height: 7)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(store.controlTitle)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .lineLimit(1)
-                    statusDetail
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 16)
-            .frame(width: MainWindowLayout.sidebarWidth, alignment: .leading)
-            .help(store.controlTitle)
-            Divider().frame(height: 32)
-            // Narrow windows drop trailing fans before the actions lose room.
-            ViewThatFits(in: .horizontal) {
-                let fans = Array((store.snapshot?.fans ?? []).prefix(4))
-                ForEach((0...fans.count).reversed(), id: \.self) { count in
-                    readouts(fans: Array(fans.prefix(count)))
-                }
-            }
-            .padding(.leading, 20)
-            Spacer(minLength: 12)
-            HStack(spacing: 8) { actions }
-                .lineLimit(1)
-                .fixedSize()
-                .layoutPriority(1)
-                .padding(.trailing, 22)
-        }
-        .frame(height: 64)
-        .sheet(isPresented: $showTemporarySpeed) { TemporaryControlView(store: store) }
+    private enum Layout {
+        static let height: CGFloat = 108
+        static let spacing: CGFloat = 10
+        static let temperatureMinWidth: CGFloat = 164
+        static let fanWidth: CGFloat = 128
+        static let controlWidth: CGFloat = 256
+        static let maximumFans = 4
     }
 
-    private func readouts(fans: [FanReading]) -> some View {
-        HStack(spacing: 20) {
-            let unit = store.preferences.temperatureUnit
-            DeckReadout(
-                title: L10n.tr("Temperature"),
-                value: store.snapshot?.temperature.map { String(format: "%.0f", unit.display($0)) } ?? FanlineReading.missing,
-                unit: unit.symbol,
-                fraction: store.snapshot?.temperature.flatMap { FanlineReading.fraction($0, in: FanlineReading.temperatureRange) },
-                tint: FanlineReading.temperatureTint(store.snapshot?.temperature)
-            )
-            .help((store.snapshot?.temperatureSource).map { L10n.tr($0) } ?? L10n.tr("Detecting built-in thermal sensors…"))
-            ForEach(fans, id: \.id) { fan in
-                DeckReadout(
-                    title: FanlineReading.name(of: fan),
-                    value: FanlineReading.rpm(fan.actualRPM),
-                    unit: L10n.tr("RPM"),
-                    fraction: FanlineReading.fraction(of: fan)
-                )
-                .help(L10n.tr("%@–%@ RPM", FanlineReading.rpm(fan.minRPM) as NSString, FanlineReading.rpm(fan.maxRPM) as NSString))
+    var body: some View {
+        GeometryReader { geometry in
+            let fans = visibleFans(in: geometry.size.width)
+            HStack(spacing: Layout.spacing) {
+                // The readings take the spare width, where their trends can use it.
+                TemperatureTile(store: store)
+                if let fan = fans.first, store.snapshot?.fans.count == 1 {
+                    FanTile(fan: fan, history: store.history, fillsHeight: true)
+                } else {
+                    ForEach(fans, id: \.id) { fan in
+                        FanTile(fan: fan, fillsHeight: true)
+                            .frame(width: Layout.fanWidth)
+                    }
+                }
+                controlTile
+                    .frame(width: Layout.controlWidth)
             }
         }
+        .frame(height: Layout.height)
+        .sheet(isPresented: $showTemporarySpeed) {
+            TemporaryControlView(store: store).fanlineAtmosphereOverlay()
+        }
+    }
+
+    /// Narrow windows drop trailing fans before the actions lose room.
+    private func visibleFans(in width: CGFloat) -> [FanReading] {
+        let fans = store.snapshot?.fans ?? []
+        let room = width - Layout.temperatureMinWidth - Layout.spacing - Layout.controlWidth
+        let count = Int((room / (Layout.fanWidth + Layout.spacing)).rounded(.down))
+        return Array(fans.prefix(max(0, min(Layout.maximumFans, count))))
+    }
+
+    private var controlTile: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            TileHeader(title: L10n.tr("Fan control"), systemImage: "slider.horizontal.3")
+            HStack(spacing: 7) {
+                Circle().fill(statusColor).frame(width: 6, height: 6)
+                Text(store.controlTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.top, 7)
+            .help(store.controlTitle)
+            statusDetail
+                .font(.system(size: 11))
+                .foregroundStyle(Ink.secondary)
+                .lineLimit(1)
+                .padding(.leading, 13)
+                .padding(.top, 1)
+            Spacer(minLength: 6)
+            HStack(spacing: 8) { actions }
+                .lineLimit(1)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .fanlineTile()
     }
 
     @ViewBuilder private var actions: some View {
@@ -188,38 +196,28 @@ struct ControlDeck: View {
             }
             .buttonStyle(FanlineControlStyle())
             .help(L10n.tr("Cancel activation and restore System Automatic if control is preparing"))
-        } else {
-            if store.helperConnected {
-                Button(L10n.tr("System Automatic")) {
-                    ProfileEditCommit.send(for: store)
-                    Task { await store.restoreAutomatic() }
+        } else if store.helperConnected {
+            Button(L10n.tr("System Automatic")) {
+                ProfileEditCommit.send(for: store)
+                Task { await store.restoreAutomatic() }
+            }
+            .buttonStyle(FanlineControlStyle())
+            .disabled(store.isBusy)
+            if !store.isRecoveringControl {
+                Button(L10n.tr("Fixed RPM…")) {
+                    guard ProfileEditCommit.send(for: store) else { return }
+                    showTemporarySpeed = true
                 }
                 .buttonStyle(FanlineControlStyle())
-                .disabled(store.isBusy)
-                if !store.isRecoveringControl {
-                    Button(L10n.tr("Fixed RPM…")) {
-                        guard ProfileEditCommit.send(for: store) else { return }
-                        showTemporarySpeed = true
-                    }
-                    .buttonStyle(FanlineControlStyle())
-                    .disabled(!store.canApply)
-                    .help(L10n.tr("Set a temporary fixed speed and choose when automatic control resumes"))
-                }
-            }
-            if store.draftDiffers && store.activeProfile?.id == store.selectedProfileID {
-                Button(L10n.tr("Apply changes")) {
-                    guard ProfileEditCommit.send(for: store) else { return }
-                    store.requestProfileActivation(store.selectedProfileID)
-                }
-                .buttonStyle(FanlineControlStyle(prominent: true))
-                .disabled(store.isBusy || store.isRecoveringControl)
+                .disabled(!store.canApply)
+                .help(L10n.tr("Set a temporary fixed speed and choose when automatic control resumes"))
             }
         }
     }
 
     private var statusColor: Color {
-        if store.snapshot == nil { return store.hardwareError == nil ? .secondary : .orange }
-        return .green
+        if store.snapshot == nil { return store.hardwareError == nil ? Ink.tertiary : .orange }
+        return Ink.live
     }
 
     @ViewBuilder private var statusDetail: some View {
@@ -229,8 +227,6 @@ struct ControlDeck: View {
             Text(L10n.tr("Preparing fan control…"))
         } else if store.isRecoveringControl {
             Text(L10n.tr("Restoring System Automatic…"))
-        } else if store.draftDiffers {
-            Text(L10n.tr("Unapplied changes")).help(L10n.tr("Saved changes haven’t been applied."))
         } else if store.overrideRPM != nil {
             if let until = store.overrideUntil { Text(until, style: .timer).monospacedDigit() }
             else { Text(L10n.tr("Until stopped")) }
@@ -244,35 +240,80 @@ struct ControlDeck: View {
     }
 }
 
-private struct DeckReadout: View {
-    let title: String
-    let value: String
-    let unit: String
-    let fraction: Double?
-    var tint: Color = .accentColor
+/// The current temperature with its recent trend and range.
+private struct TemperatureTile: View {
+    @Bindable var store: AppStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var scrub: SparklinePoint?
+    @State private var showHardware = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value)
-                    .font(FanlineType.numeral(15))
-                    .contentTransition(.numericText())
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: value)
-                Text(unit)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+        let unit = store.preferences.temperatureUnit
+        let temperature = FanlineReading.degrees(store.snapshot?.temperature, in: unit)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                TileHeader(title: L10n.tr("Temperature"), systemImage: "thermometer.medium")
+                Spacer(minLength: 0)
+                Button { showHardware.toggle() } label: {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 18, height: 14)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Ink.secondary)
+                .help(L10n.tr("Temperature source and supported fan speeds"))
+                .accessibilityLabel(L10n.tr("Sensor & limits"))
+                .popover(isPresented: $showHardware, arrowEdge: .top) { hardwareDetails }
             }
-            LevelBar(fraction: fraction, tint: tint)
+            HStack(alignment: .center, spacing: 10) {
+                Text(temperature)
+                    .font(FanlineType.display(34))
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: temperature)
+                    .fixedSize()
+                Sparkline(points: FanlineReading.temperatureSeries(store.history), window: AppStore.historyWindow, scrub: $scrub)
+                    .frame(height: 34)
+            }
+            .frame(maxHeight: .infinity)
+            Text(scrub.map { FanlineReading.stamped(FanlineReading.degrees($0.value, in: unit), at: $0.time,
+                                                    locale: store.preferences.language.locale) }
+                 ?? FanlineReading.highLow(store.history, in: unit) ?? FanlineReading.missing)
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(scrub == nil ? Ink.tertiary : Ink.secondary)
         }
         .lineLimit(1)
-        .frame(minWidth: 76, alignment: .leading)
-        .fixedSize()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue("\(value) \(unit)")
+        .padding(11)
+        .frame(minWidth: 164, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .fanlineTile()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L10n.tr("Temperature"))
+        .accessibilityValue(temperature)
+    }
+
+    private var hardwareDetails: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label(L10n.tr("Temperature source"), systemImage: "thermometer.medium")
+                .font(.system(size: 13, weight: .semibold))
+            Text((store.snapshot?.temperatureSource).map { L10n.tr($0) } ?? L10n.tr("Detecting built-in thermal sensors…"))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let fans = store.snapshot?.fans, !fans.isEmpty {
+                Divider()
+                Text(L10n.tr("Hardware limits")).fontWeight(.semibold)
+                ForEach(fans, id: \.id) { fan in
+                    HStack {
+                        Text(FanlineReading.name(of: fan))
+                        Spacer()
+                        Text(L10n.tr("%@–%@ RPM", Int(fan.minRPM).formatted() as NSString, Int(fan.maxRPM).formatted() as NSString))
+                            .monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .font(.system(size: 12))
+        .padding(20)
+        .frame(width: 330)
+        .fanlineAtmosphereOverlay()
     }
 }

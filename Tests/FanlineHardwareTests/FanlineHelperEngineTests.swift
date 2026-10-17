@@ -479,6 +479,48 @@ final class FanlineHelperEngineTests: XCTestCase {
         XCTAssertNil(reply.expiresAt)
     }
 
+    func testEditedRunningCurveUpdatesWithoutSecondHandoff() throws {
+        let clock = TestClock(date: t0)
+        let hardware = FakeHardware(clock: clock, requiresFirmwareHandoff: true)
+        let (engine, directory) = try makeEngine(clock: clock, hardware: hardware, requiresFirmwareHandoff: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        var running = profile()
+        XCTAssertEqual(engine.process(.apply(running)).mode, "preparing")
+        clock.advance(1.1)
+        XCTAssertEqual(engine.process(.status).mode, "profile")
+        let handoffs = hardware.handoffEvents.count
+        let before = try XCTUnwrap(hardware.snapshot().fans.first?.targetRPM)
+
+        // The same profile with a gentler curve keeps the confirmed manual mode.
+        running.points[1].rpm = 3_000
+        clock.advance(1.1)
+        let edited = engine.process(.apply(running))
+        XCTAssertEqual(edited.mode, "profile")
+        XCTAssertNil(edited.error)
+        XCTAssertEqual(edited.activeProfileID, running.id)
+        XCTAssertEqual(hardware.handoffEvents.count, handoffs)
+        XCTAssertLessThan(try XCTUnwrap(hardware.snapshot().fans.first?.targetRPM), before)
+
+        // A different profile still goes through the full handoff.
+        let other = FanProfile(name: "Other", points: [
+            CurvePoint(temperature: 20, rpm: 1_200),
+            CurvePoint(temperature: 80, rpm: 5_000)
+        ])
+        XCTAssertEqual(engine.process(.apply(other)).mode, "preparing")
+        clock.advance(1.1)
+        XCTAssertEqual(engine.process(.heartbeat).mode, "profile")
+
+        // A failed write during an in-place edit returns control to the system.
+        var broken = other
+        broken.points[1].rpm = 6_000
+        hardware.failSpeed(on: 0)
+        let failed = engine.process(.apply(broken))
+        XCTAssertEqual(failed.mode, "automatic")
+        XCTAssertNotNil(failed.error)
+        XCTAssertFalse(hardware.isFirmwareHandoffEnabled())
+    }
+
     func testClientDisconnectRestoresOnlyManagedControl() throws {
         let clock = TestClock(date: t0)
         let hardware = FakeHardware(clock: clock)

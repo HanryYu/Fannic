@@ -14,33 +14,47 @@ struct FanlineControlStyle: ButtonStyle {
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.colorScheme) private var colorScheme
         @Environment(\.displayScale) private var displayScale
+        @Environment(\.fanlineAtmosphere) private var atmosphere
         @State private var hovered = false
 
         var body: some View {
             let accented = prominent && isEnabled
             let dark = colorScheme == .dark
-            let surface = Color(nsColor: dark ? .controlColor : .controlBackgroundColor).opacity(dark ? 0.4 : 1)
-            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: atmosphere ? 8 : 6, style: .continuous)
             configuration.label
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(accented ? Color.white : Color.primary.opacity(isEnabled ? 0.88 : 0.35))
+                .foregroundStyle(ink(accented: accented))
                 .padding(.horizontal, 10)
                 .frame(minHeight: 28)
                 .background {
-                    shape.fill(accented ? Color.accentColor : surface)
+                    shape.fill(surface(accented: accented, dark: dark))
                         .overlay {
                             shape.fill(configuration.isPressed && isEnabled
                                        ? Color.black.opacity(dark ? 0.20 : 0.08)
-                                       : (hovered && isEnabled ? Color.primary.opacity(0.045) : Color.clear))
+                                       : (hovered && isEnabled ? Color.primary.opacity(atmosphere ? 0.07 : 0.045) : Color.clear))
                         }
                 }
                 .overlay {
-                    shape.strokeBorder(accented ? Color.black.opacity(0.08)
-                                       : (dark ? Color.white.opacity(0.12) : Color.black.opacity(0.16)),
-                                       lineWidth: 1 / displayScale)
+                    shape.strokeBorder(edge(accented: accented, dark: dark), lineWidth: 1 / displayScale)
                 }
                 .contentShape(shape)
                 .onHover { hovered = $0 }
+        }
+
+        /// On the atmosphere the accent would sink into the backdrop, so white carries emphasis.
+        private func ink(accented: Bool) -> Color {
+            if atmosphere { return accented ? Color.black.opacity(0.82) : Color.white.opacity(isEnabled ? 0.94 : 0.4) }
+            return accented ? Color.white : Color.primary.opacity(isEnabled ? 0.88 : 0.35)
+        }
+
+        private func surface(accented: Bool, dark: Bool) -> Color {
+            if atmosphere { return Color.white.opacity(accented ? 0.94 : 0.13) }
+            return accented ? Color.accentColor : Color(nsColor: dark ? .controlColor : .controlBackgroundColor).opacity(dark ? 0.4 : 1)
+        }
+
+        private func edge(accented: Bool, dark: Bool) -> Color {
+            if atmosphere { return Color.white.opacity(accented ? 0 : 0.12) }
+            return accented ? Color.black.opacity(0.08) : (dark ? Color.white.opacity(0.12) : Color.black.opacity(0.16))
         }
     }
 }

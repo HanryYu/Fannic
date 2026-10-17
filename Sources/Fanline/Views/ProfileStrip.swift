@@ -4,13 +4,14 @@ import FanlineCore
 struct ProfileStrip: View {
     @Bindable var store: AppStore
     @FocusState private var focusedProfileID: UUID?
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text(L10n.tr("Profiles"))
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Ink.secondary)
                 Spacer(minLength: 0)
                 Button { guard ProfileEditCommit.send(for: store) else { return }; store.createProfile() } label: {
                     Image(systemName: "plus")
@@ -20,12 +21,13 @@ struct ProfileStrip: View {
                 .help(L10n.tr("Create a temperature-based profile (⌘N)"))
                 .accessibilityLabel(L10n.tr("New profile"))
             }
-            .padding(.horizontal, 12)
-            .frame(height: 42)
+            .padding(.leading, 14)
+            .padding(.trailing, 10)
+            .frame(height: 36)
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 2) {
+                    LazyVStack(spacing: 6) {
                         ForEach(store.profiles) { profile in
                             profileRow(profile)
                                 .id(profile.id)
@@ -41,7 +43,7 @@ struct ProfileStrip: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Divider()
+            Ink.hairline.frame(height: 1)
             HStack {
                 SettingsLink {
                     Label(L10n.tr("Settings"), systemImage: "gearshape")
@@ -51,7 +53,7 @@ struct ProfileStrip: View {
             }
             .buttonStyle(.borderless)
             .font(.system(size: 11))
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .frame(height: 42)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -59,36 +61,38 @@ struct ProfileStrip: View {
 
     private func profileRow(_ profile: FanProfile) -> some View {
         let selected = store.selectedProfileID == profile.id
+        let active = store.activeProfile?.id == profile.id && store.pendingProfileID != profile.id
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return Button {
             guard ProfileEditCommit.send(for: store) else { return }; store.requestProfileActivation(profile.id)
             focusedProfileID = profile.id
         } label: {
-            HStack(spacing: 10) {
-                CurveThumbnail(profile: profile, selected: selected,
-                               marker: store.activeProfile?.id == profile.id ? store.snapshot?.temperature : nil)
-                    .frame(width: 34, height: 16)
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(profile.name)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                        .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
-                    Text(store.pendingProfileID == profile.id
-                         ? L10n.tr("Starting…")
-                         : store.activeProfile?.id == profile.id
-                            ? L10n.tr("Active")
-                            : L10n.tr("%d points", profile.points.count))
-                        .font(.system(size: 10))
-                        .foregroundStyle(store.activeProfile?.id == profile.id && store.pendingProfileID != profile.id
-                                         ? AnyShapeStyle(Color.green) : AnyShapeStyle(.secondary))
+                    HStack(spacing: 5) {
+                        if active { Circle().fill(Ink.live).frame(width: 5, height: 5) }
+                        Text(store.pendingProfileID == profile.id
+                             ? L10n.tr("Starting…")
+                             : active ? L10n.tr("Active") : L10n.tr("%d points", profile.points.count))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(active ? Color.white.opacity(0.9) : Ink.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                CurveThumbnail(profile: profile, selected: selected,
+                               marker: store.activeProfile?.id == profile.id ? store.snapshot?.temperature : nil)
+                    .frame(width: 46, height: 22)
             }
-            .padding(.horizontal, 10)
+            .padding(.leading, 12)
+            .padding(.trailing, 10)
             .frame(maxWidth: .infinity)
-            .frame(height: 44)
-            .background(selected ? Color.accentColor.opacity(0.13) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .contentShape(Rectangle())
+            .frame(height: 52)
+            .background(Color.white.opacity(selected ? 0.20 : 0.06), in: shape)
+            .overlay { shape.strokeBorder(Color.white.opacity(selected ? 0.26 : 0.08), lineWidth: 1 / displayScale) }
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .focusable()

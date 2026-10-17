@@ -124,7 +124,6 @@
 "Language" = "语言";
 "Launch Fanline at login" = "登录时启动 Fannic";
 "Launch at login" = "登录时启动";
-"Launching Fanline never resumes custom fan control automatically." = "启动 Fannic 时不会自动恢复自定义风扇控制。";
 "License" = "许可证";
 "Local only · No analytics · No network" = "仅限本地 · 无分析追踪 · 不联网";
 "MIT · Open source" = "MIT · 开源";
@@ -336,3 +335,13 @@
 "Temperature · last 5 minutes" = "温度 · 近 5 分钟";
 "Auto" = "自动";
 "Unapplied changes" = "更改尚未应用";
+"H:%@ L:%@" = "最高 %@ 最低 %@";
+"Returned to System Automatic: %@" = "已回到系统自动控制：%@";
+"the Mac went to sleep" = "Mac 进入了睡眠。";
+"the control service ended custom control" = "控制服务结束了自定义控制。";
+"the control service stopped responding" = "控制服务没有响应。";
+"Animate the icon" = "动态图标";
+"The fan in the menu bar turns with the measured fan speed." = "菜单栏里的风扇会随实测转速转动。";
+"The badge shows what is running: A for System Automatic, a number for the profile's place in the list, M for a temporary speed." = "角标表示当前运行的配置：A 为系统自动控制，数字为配置在列表中的序号，M 为临时转速。";
+"Resume my curve automatically" = "自动恢复我的曲线";
+"After sleep, a relaunch, or a dropped connection, the curve you last chose is applied again. Choosing System Automatic yourself is always kept." = "睡眠唤醒、重新启动或连接中断后，会重新启用你上次选择的曲线；你主动切回系统自动控制时则保持不变。";

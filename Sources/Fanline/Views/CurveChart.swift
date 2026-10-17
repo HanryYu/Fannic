@@ -43,7 +43,7 @@ struct CurveChart: View {
     }
 
     // Keep axes steady while dragging; both editing modes use the same domain.
-    private let temperatureRange: ClosedRange<Double> = 20...110
+    private let temperatureRange = ThermalSpectrum.range
     private let maximumRPM: Double = 10_000
     private let plotOrigin = CGPoint(x: 64, y: 34)
 
@@ -225,15 +225,15 @@ struct CurveChart: View {
     private func pointMark(_ point: CurvePoint, index: Int, selected: Bool, emphasized: Bool) -> some View {
         ZStack {
             Circle()
-                .fill(Color.accentColor.opacity(emphasized ? 0.16 : 0))
+                .fill(Color.white.opacity(emphasized ? 0.16 : 0))
                 .frame(width: 26, height: 26)
             Circle()
-                .stroke(Color.accentColor.opacity(selected ? 1 : 0), lineWidth: 1.5)
+                .stroke(Color.white.opacity(selected ? 0.9 : 0), lineWidth: 1.5)
                 .frame(width: 21, height: 21)
             Circle()
-                .fill(Color.accentColor)
-                .frame(width: selected || emphasized ? 11 : 9, height: selected || emphasized ? 11 : 9)
-                .overlay(Circle().stroke(.background, lineWidth: 2))
+                .fill(ThermalSpectrum.color(at: point.temperature))
+                .frame(width: selected || emphasized ? 12 : 10, height: selected || emphasized ? 12 : 10)
+                .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
         }
         .animation(.snappy(duration: 0.14), value: selected)
         .animation(.snappy(duration: 0.14), value: emphasized)
@@ -249,7 +249,7 @@ struct CurveChart: View {
         if let insertionError {
             Text(insertionError)
                 .font(.system(size: 11))
-                .foregroundStyle(.red)
+                .foregroundStyle(Ink.warning)
                 .frame(height: 24)
         } else if let point = store.selectedPoint,
                   let index = store.profile.points.firstIndex(where: { $0.id == point.id }) {
@@ -276,7 +276,7 @@ struct CurveChart: View {
             .padding(.leading, 10)
             .padding(.trailing, 3)
             .frame(height: 24)
-            .fanlinePanel(cornerRadius: 12)
+            .background(Color.white.opacity(0.10), in: Capsule())
         }
     }
 
@@ -291,8 +291,8 @@ struct CurveChart: View {
         .font(FanlineType.numeral(11))
         .padding(.horizontal, 9)
         .frame(height: 24)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+        .background(Color(white: 0.10).opacity(0.94), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Ink.hairline, lineWidth: 1))
         .fixedSize()
         .position(x: min(transform.size.width - 62, max(62, position.x)),
                   y: position.y < 44 ? position.y + 30 : position.y - 30)
@@ -363,9 +363,9 @@ struct CurveChart: View {
             let position = transform.position(CurvePoint(temperature: temperature, rpm: store.profile.rpm(at: temperature)))
             Group {
                 Circle()
-                    .fill(Color.primary)
+                    .fill(Color.white)
                     .frame(width: 7, height: 7)
-                    .overlay(Circle().stroke(.background, lineWidth: 1.5))
+                    .overlay(Circle().stroke(Color.black.opacity(0.45), lineWidth: 1.5))
                     .position(position)
                 Text(store.currentTemperature)
                     .font(FanlineType.numeral(10))
@@ -389,7 +389,7 @@ struct CurveChart: View {
             path.move(to: position)
             path.addLine(to: CGPoint(x: position.x, y: transform.size.height))
         }
-        .stroke(Color.accentColor.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+        .stroke(Color.white.opacity(0.42), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -404,13 +404,12 @@ struct CurveChart: View {
                 path.addLine(to: CGPoint(x: last.x, y: transform.size.height))
                 path.addLine(to: CGPoint(x: first.x, y: transform.size.height))
                 path.closeSubpath()
-            }.fill(LinearGradient(
-                colors: [Color.accentColor.opacity(0.24), Color.accentColor.opacity(0.02)],
-                startPoint: .top,
-                endPoint: .bottom
-            ))
+            }
+            .fill(LinearGradient(colors: [Color.white.opacity(0.12), Color.white.opacity(0.01)],
+                                 startPoint: .top, endPoint: .bottom))
+            // The plot spans the spectrum's range, so each stretch takes the colour of its temperature.
             Path { path in path.addLines(points) }
-                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                .stroke(ThermalSpectrum.gradient, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
         }.accessibilityHidden(true).allowsHitTesting(false)
     }
 }
@@ -443,7 +442,6 @@ struct CurveThumbnail: View {
                         y: (1 - rpm / maxRPM) * (geometry.size.height - 5) + 2.5)
             }
             let points = profile.points.map { place($0.temperature, $0.rpm) }
-            let tint = selected ? Color.accentColor : Color.secondary
             Path { path in
                 guard let first = points.first, let last = points.last else { return }
                 // Speeds hold flat outside the outermost points, as the controller does.
@@ -451,12 +449,13 @@ struct CurveThumbnail: View {
                 path.addLines(points)
                 path.addLine(to: CGPoint(x: geometry.size.width - 1.5, y: last.y))
             }
-            .stroke(tint, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            .stroke(selected ? AnyShapeStyle(ThermalSpectrum.gradient) : AnyShapeStyle(Color.white.opacity(0.5)),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
             if let marker, marker.isFinite {
                 Circle()
-                    .fill(tint)
+                    .fill(Color.white)
                     .frame(width: 5, height: 5)
-                    .overlay(Circle().stroke(.background, lineWidth: 1))
+                    .overlay(Circle().stroke(Color.black.opacity(0.35), lineWidth: 1))
                     .position(place(marker, profile.rpm(at: marker)))
             }
         }.accessibilityHidden(true).allowsHitTesting(false)

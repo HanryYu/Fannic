@@ -37,11 +37,17 @@ struct Preferences: Codable, Equatable {
     /// `nil` preserves the built-in temporary-speed menu presets for existing installs.
     var temporarySpeedPresets: [Int]? = nil
     var appVisibility: AppVisibility = .menuBarAndDock
+    var animatesMenuBarIcon = true
+    /// Bring the chosen curve back after sleep, a relaunch, or a dropped control connection.
+    var resumesControl = true
+    /// The curve the user last asked for; cleared when they hand the fans back to macOS.
+    var resumeProfileID: UUID?
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
         case language, temperatureUnit, menuBarDisplay, monitoringInterval, defaultDuration, temporarySpeedPresets, appVisibility
+        case animatesMenuBarIcon, resumesControl, resumeProfileID
     }
 
     init(from decoder: Decoder) throws {
@@ -54,6 +60,9 @@ struct Preferences: Codable, Equatable {
         temporarySpeedPresets = (try? values.decode([Int].self, forKey: .temporarySpeedPresets))
             .map(TemporarySpeedPresetModel.normalizedValues)
         appVisibility = (try? values.decode(AppVisibility.self, forKey: .appVisibility)) ?? .menuBarAndDock
+        animatesMenuBarIcon = (try? values.decode(Bool.self, forKey: .animatesMenuBarIcon)) ?? true
+        resumesControl = (try? values.decode(Bool.self, forKey: .resumesControl)) ?? true
+        resumeProfileID = try? values.decode(UUID.self, forKey: .resumeProfileID)
     }
 
     static func load(from defaults: UserDefaults = .standard) -> Preferences {

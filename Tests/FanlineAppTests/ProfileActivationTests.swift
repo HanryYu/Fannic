@@ -148,6 +148,58 @@ import FanlineHardware
         XCTAssertTrue(unsafeConnection.applied.isEmpty && unsafe.message == "Unsafe thermal state")
     }
 
+    func testRunningCurveEditsSyncQuietlyAndFallbackKeepsItsReason() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FanlineLiveSync-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let connection = TestConnection()
+        let store = AppStore(persistence: ProfilePersistence(directory: directory), preferences: Preferences(), persistPreferences: false, monitoringEnabled: false, connection: connection, serviceManager: TestServices())
+        store.helperConnected = true
+        store.snapshot = connection.sample
+        let running = store.profile.id
+        store.requestProfileActivation(running)
+        try await settle { store.activeProfile?.id == running }
+
+        let point = store.profile.points[2]
+        store.movePoint(point.id, temperature: point.temperature, rpm: point.rpm + 500, save: true)
+        XCTAssertNil(store.pendingProfileID)
+        try await settle { connection.applied.count == 2 }
+        XCTAssertEqual(store.activeProfile, store.profile)
+        XCTAssertNil(store.profileActivationStatus)
+
+        let idle = store.profiles[1]
+        store.select(idle.id)
+        store.movePoint(idle.points[1].id, temperature: idle.points[1].temperature, rpm: idle.points[1].rpm + 200, save: true)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(connection.applied.count, 2)
+
+        // The default reply is automatic: the service has dropped the curve on its own.
+        XCTAssertNil(store.fallbackNotice)
+        await store.refreshTelemetry()
+        XCTAssertNil(store.activeProfile)
+        XCTAssertNotNil(store.fallbackNotice)
+        store.requestProfileActivation(running)
+        try await settle { store.activeProfile?.id == running }
+        XCTAssertNil(store.fallbackNotice)
+
+        // Dropped again: the remembered curve returns without a click, and without an alert.
+        XCTAssertEqual(store.preferences.resumeProfileID, running)
+        XCTAssertEqual(store.menuBarBadge, "1")
+        let applied = connection.applied.count
+        await store.refreshTelemetry()
+        try await settle { connection.applied.count == applied + 1 && store.activeProfile?.id == running }
+        XCTAssertNil(store.error)
+
+        // Handing the fans back on purpose is kept.
+        _ = await store.restoreAutomatic()
+        XCTAssertNil(store.preferences.resumeProfileID)
+        let settled = connection.applied.count
+        await store.refreshTelemetry()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(connection.applied.count, settled)
+        XCTAssertNil(store.activeProfile)
+    }
+
     private func settle(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(3)
         while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }

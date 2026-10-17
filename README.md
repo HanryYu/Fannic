@@ -71,7 +71,7 @@ Signing and local launch are not notarization. Public distribution needs your ow
 
 ## Recovery behavior
 
-The helper owns the control lease and override deadline. It restores automatic mode on expiration, client loss, invalid temperature, unsafe thermal state, sleep, and failed control operations. “Until stopped” is still bounded by the client's heartbeat health. Relaunch and wake do not silently reapply a custom profile.
+The helper owns the control lease and override deadline. It restores automatic mode on expiration, client loss, invalid temperature, unsafe thermal state, sleep, and failed control operations. “Until stopped” is still bounded by the client's heartbeat health. The helper never reapplies a profile on its own after relaunch or wake; the app asks again for the curve the user last chose once control is safe, unless that is turned off in Settings.
 
 Recovery writes are verified and can themselves fail if hardware stops responding. The app must surface that failure; no third-party application can guarantee recovery from an unresponsive controller or kernel. Do not run multiple fan-writing utilities simultaneously.
 

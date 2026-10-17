@@ -21,6 +21,8 @@ struct ContentView: View {
             editor
         }
         .frame(minWidth: MainWindowLayout.width, minHeight: MainWindowLayout.height)
+        .foregroundStyle(Color.white)
+        .fanlineAtmosphere(store.snapshot?.temperature, muted: true)
         .alert(L10n.tr("Fanline"), isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button(L10n.tr("OK")) { store.error = nil }
         } message: { Text(store.error ?? "") }
@@ -28,37 +30,38 @@ struct ContentView: View {
     }
 
     private var editor: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ProfileStrip(store: store)
-                    .frame(width: MainWindowLayout.sidebarWidth)
-                    .background(.bar)
-                Divider()
-                VStack(spacing: 10) {
-                    ProfileEditorHeader(store: store) { modePicker }
-                        .padding(.bottom, 4)
-                    Group {
-                        switch editorMode {
-                        case .chart:
-                            CurveChart(store: store)
-                                .padding(.horizontal, 14)
-                                .padding(.top, 10)
-                                .padding(.bottom, 14)
-                        case .table:
-                            CurveTable(store: store, draft: tableDraft)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .fanlinePanel(cornerRadius: 12, well: true)
-                    CurveContextBar(store: store, mode: editorMode)
+        HStack(spacing: 0) {
+            ProfileStrip(store: store)
+                .frame(width: MainWindowLayout.sidebarWidth)
+                .background {
+                    // The sidebar is the same sky, one tone deeper, and runs under the title bar.
+                    Color.black.opacity(0.18)
+                        .overlay(alignment: .trailing) { Ink.hairline.frame(width: 1) }
+                        .ignoresSafeArea()
                 }
-                .padding(.horizontal, 22)
-                .padding(.top, 18)
-                .padding(.bottom, 12)
+            VStack(spacing: 10) {
+                ProfileEditorHeader(store: store) { modePicker }
+                    .padding(.bottom, 2)
+                Group {
+                    switch editorMode {
+                    case .chart:
+                        CurveChart(store: store)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 10)
+                            .padding(.bottom, 14)
+                    case .table:
+                        CurveTable(store: store, draft: tableDraft)
+                    }
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .fanlineTile(well: true)
+                CurveContextBar(store: store, mode: editorMode)
+                ControlDeck(store: store)
             }
-            Divider()
-            ControlDeck(store: store).background(.bar)
+            .padding(.horizontal, 20)
+            .padding(.top, 4)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -88,58 +91,27 @@ enum MainWindowLayout {
     static let sidebarWidth: CGFloat = 204
 }
 
+/// One quiet line under the editor: what needs attention, else how to edit.
 private struct CurveContextBar: View {
     @Bindable var store: AppStore
     let mode: CurveEditorMode
-    @State private var showHardware = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Group {
-                if let warning = store.hardwareError ?? store.controlSetupIssue {
-                    Label(warning, systemImage: "exclamationmark.circle")
-                        .lineLimit(2).help(warning)
-                } else if let message = store.message {
-                    Label(message, systemImage: "checkmark.circle")
-                        .lineLimit(2).help(message)
-                } else {
-                    Text(mode == .chart ? L10n.tr("Drag points to adjust the curve. Double-click to add a point.") : L10n.tr("Edit values in each row, or add a new point."))
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button { showHardware.toggle() } label: {
-                Label(L10n.tr("Sensor & limits"), systemImage: "info.circle")
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .help(L10n.tr("Temperature source and supported fan speeds"))
-            .popover(isPresented: $showHardware, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Label(L10n.tr("Temperature source"), systemImage: "thermometer.medium")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text((store.snapshot?.temperatureSource).map { L10n.tr($0) } ?? L10n.tr("Detecting built-in thermal sensors…"))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let fans = store.snapshot?.fans, !fans.isEmpty {
-                        Divider()
-                        Text(L10n.tr("Hardware limits")).fontWeight(.semibold)
-                        ForEach(fans, id: \.id) { fan in
-                            HStack {
-                                Text(fan.name)
-                                Spacer()
-                                Text(L10n.tr("%@–%@ RPM", Int(fan.minRPM).formatted() as NSString, Int(fan.maxRPM).formatted() as NSString))
-                                    .monospacedDigit().foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                .font(.system(size: 12))
-                .padding(20)
-                .frame(width: 330)
+        Group {
+            if let warning = store.hardwareError ?? store.controlSetupIssue ?? store.fallbackNotice {
+                Label(warning, systemImage: "exclamationmark.circle")
+                    .lineLimit(2).help(warning)
+            } else if let message = store.message {
+                Label(message, systemImage: "checkmark.circle")
+                    .lineLimit(2).help(message)
+            } else {
+                Text(mode == .chart ? L10n.tr("Drag points to adjust the curve. Double-click to add a point.") : L10n.tr("Edit values in each row, or add a new point."))
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .font(.system(size: 11))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Ink.secondary)
+        .padding(.horizontal, 2)
         .frame(minHeight: 16, alignment: .top)
     }
 }

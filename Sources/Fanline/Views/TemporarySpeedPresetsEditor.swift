@@ -22,51 +22,47 @@ struct TemporarySpeedPresetsEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             if values.isEmpty {
                 Text(L10n.tr("No speed presets. Add one below."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Ink.secondary)
             } else {
-                ForEach(values, id: \.self) { rpm in
-                    presetRow(rpm)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2), spacing: 6) {
+                    ForEach(values, id: \.self) { rpm in
+                        presetRow(rpm)
+                    }
                 }
             }
 
             HStack(spacing: 8) {
-                TextField(L10n.tr("RPM"), text: $newPreset)
-                    .textFieldStyle(.roundedBorder)
-                    .labelsHidden()
-                    .accessibilityLabel(L10n.tr("RPM"))
-                    .frame(width: 92)
+                field(L10n.tr("RPM"), text: $newPreset)
+                    .frame(width: 120)
                     .onSubmit(addPreset)
-                Text(L10n.tr("RPM"))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
                 Button(L10n.tr("Add"), action: addPreset)
                     .buttonStyle(FanlineControlStyle())
+                Spacer(minLength: 0)
             }
+            .padding(.top, 2)
 
             if let validationError, let message = message(for: validationError) {
                 Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Ink.warning)
             }
 
-            Text(L10n.tr("Customize the speeds available in the menu. Changes do not start fan control."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if let hardwareRange {
-                Text(L10n.tr(
-                    "Current shared fan range: %@–%@ RPM.",
-                    String(format: "%.0f", ceil(hardwareRange.lowerBound)) as NSString,
-                    String(format: "%.0f", floor(hardwareRange.upperBound)) as NSString
-                ))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            } else {
-                Text(L10n.tr("Fan range is unavailable; presets will be checked when hardware readings are available."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            Group {
+                Text(L10n.tr("Customize the speeds available in the menu. Changes do not start fan control."))
+                if let hardwareRange {
+                    Text(L10n.tr(
+                        "Current shared fan range: %@–%@ RPM.",
+                        String(format: "%.0f", ceil(hardwareRange.lowerBound)) as NSString,
+                        String(format: "%.0f", floor(hardwareRange.upperBound)) as NSString
+                    ))
+                } else {
+                    Text(L10n.tr("Fan range is unavailable; presets will be checked when hardware readings are available."))
+                }
             }
+            .font(.system(size: 11))
+            .foregroundStyle(Ink.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .onAppear(perform: synchronizeDrafts)
         .onChange(of: values) { _, _ in synchronizeDrafts() }
@@ -78,23 +74,42 @@ struct TemporarySpeedPresetsEditor: View {
     }
 
     private func presetRow(_ rpm: Int) -> some View {
-        HStack(spacing: 8) {
-            TextField(L10n.tr("RPM"), text: draft(for: rpm))
-                .textFieldStyle(.roundedBorder)
-                .labelsHidden()
-                .accessibilityLabel(L10n.tr("RPM"))
-                .frame(width: 92)
-                .multilineTextAlignment(.trailing)
+        HStack(spacing: 6) {
+            field(L10n.tr("RPM"), text: draft(for: rpm))
                 .focused($focusedPreset, equals: rpm)
                 .onSubmit { commitEdit(of: rpm) }
-            Text(L10n.tr("RPM"))
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 8)
             Button(role: .destructive) { removePreset(rpm) } label: {
                 Image(systemName: "trash")
+                    .frame(width: 24, height: 26)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .foregroundStyle(Ink.secondary)
             .accessibilityLabel(L10n.tr("Remove speed preset"))
+        }
+    }
+
+    /// A value field with its unit inside the same surface, as in the curve table.
+    private func field(_ label: String, text: Binding<String>) -> some View {
+        HStack(spacing: 6) {
+            TextField(label, text: text)
+                .textFieldStyle(.plain)
+                .labelsHidden()
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel(label)
+            Text(L10n.tr("RPM"))
+                .font(.system(size: 10))
+                .foregroundStyle(Ink.secondary)
+                .fixedSize()
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 26)
+        .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Ink.hairline, lineWidth: 0.5)
+                .allowsHitTesting(false)
         }
     }
 

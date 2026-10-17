@@ -48,12 +48,24 @@ import FanlineHardware
               let speed = fans.map(\.actualRPM).max() else { return "—" }
         return L10n.tr("%@ RPM", speed.formatted(.number.precision(.fractionLength(0))))
     }
-    var activeProfile: FanProfile?
+    var activeProfile: FanProfile? { didSet { updateControlActivity() } }
     var overrideUntil: Date?
-    var overrideRPM: Double?
+    var overrideRPM: Double? { didSet { updateControlActivity() } }
     var isBusy = false
-    var isPreparingControl = false
+    var isPreparingControl = false { didSet { updateControlActivity() } }
     var isRecoveringControl = false
+    /// Held while Fanline drives the fans, so App Nap cannot starve the helper's heartbeat lease.
+    private var controlActivity: NSObjectProtocol?
+    /// Why a running curve last ended without being asked to; the next control action clears it.
+    private var fallbackCause: String?
+    var fallbackNotice: String? {
+        fallbackCause.map { L10n.tr("Returned to System Automatic: %@", L10n.tr($0) as NSString) }
+    }
+    private var liveSync: Task<Void, Never>?
+    private var resumeAttempts = 0
+    private var nextResume = Date.distantPast
+    private var runningSince: Date?
+    private static let resumeAttemptLimit = 8
     private var submittedProfile: FanProfile?
     private var submittedOverrideRPM: Double?
     private var lastServiceMode = "unmanaged"
@@ -67,6 +79,10 @@ import FanlineHardware
     private struct ProfileActivation {
         let token = UUID()
         let profile: FanProfile
+        /// A curve edit reaching the fans, with none of a switch's status or spinners.
+        var quiet = false
+        /// Started by Fanline rather than a click, so a failure must not raise an alert.
+        var unattended = false
     }
     private var pendingActivation: ProfileActivation?
     private var activationInFlight = false
@@ -85,7 +101,7 @@ import FanlineHardware
         case nil: nil
         }
     }
-    var pendingProfileID: UUID? { pendingActivation?.profile.id }
+    var pendingProfileID: UUID? { pendingActivation.flatMap { $0.quiet ? nil : $0.profile.id } }
     /// True when readings exist and nothing but macOS is driving the fans.
     var systemAutomaticActive: Bool {
         guard let snapshot, snapshot.mode != "manual" else { return false }
@@ -145,6 +161,14 @@ import FanlineHardware
         guard let value = snapshot?.temperature else { return "—" }
         return String(format: "%.0f%@", preferences.temperatureUnit.display(value), preferences.temperatureUnit.symbol)
     }
+    /// What is running, as one glyph beside the menu bar icon: A for macOS, a curve's place in the list.
+    var menuBarBadge: String? {
+        if let activeProfile, let index = profiles.firstIndex(where: { $0.id == activeProfile.id }) {
+            return index < 9 ? String(index + 1) : "+"
+        }
+        if overrideRPM != nil { return "M" }
+        return systemAutomaticActive ? "A" : nil
+    }
     var menuBarText: String {
         switch preferences.menuBarDisplay {
         case .icon: return ""
@@ -170,9 +194,11 @@ import FanlineHardware
     /// Explicit user selection activates a profile; library edits still use select(_:).
     func requestProfileActivation(_ id: UUID) {
         guard !sleeping, !shuttingDown, let value = profiles.first(where: { $0.id == id }) else { return }
-        let wasWaitingForActivation = pendingActivation != nil
+        let wasWaitingForActivation = pendingProfileID != nil
         select(id)
         error = nil
+        fallbackCause = nil
+        rememberIntent(id)
         if let controlSetupIssue {
             pendingActivation = nil
             activationStatus = nil
@@ -216,6 +242,7 @@ import FanlineHardware
     func cancelProfileActivation() {
         pendingActivation = nil
         activationStatus = nil
+        rememberIntent(nil)
         if activationInFlight {
             restoreAfterActivation = true
         } else if isPreparingControl {
@@ -256,8 +283,8 @@ import FanlineHardware
             return
         }
         activationInFlight = true
-        activationStatus = .switching(request.profile.name)
-        await applyProfile(request.profile)
+        if !request.quiet { activationStatus = .switching(request.profile.name) }
+        await applyProfile(request.profile, announce: !request.quiet, alertsOnFailure: !request.unattended)
         guard !sleeping, !shuttingDown, !Task.isCancelled else {
             activationInFlight = false
             return
@@ -275,6 +302,72 @@ import FanlineHardware
         if pendingActivation != nil { await continueProfileActivation() }
     }
 
+    /// Edits to the running curve reach the fans on their own, once the pointer rests.
+    private func scheduleLiveSync() {
+        guard runningProfileEdit != nil else { return }
+        liveSync?.cancel()
+        liveSync = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self, !Task.isCancelled else { return }
+            self.liveSync = nil
+            self.syncRunningProfile()
+        }
+    }
+
+    /// The stored curve of the running profile, when it no longer matches what the fans follow.
+    private var runningProfileEdit: FanProfile? {
+        guard !sleeping, !shuttingDown, let activeProfile,
+              let edited = profiles.first(where: { $0.id == activeProfile.id }), edited != activeProfile else { return nil }
+        return edited
+    }
+
+    private func syncRunningProfile() {
+        // A later edit replaces a queued one; an explicit switch always wins.
+        guard pendingActivation?.quiet != false, let edited = runningProfileEdit else { return }
+        pendingActivation = ProfileActivation(profile: edited, quiet: true)
+        scheduleProfileActivation()
+    }
+
+    private func rememberIntent(_ id: UUID?) {
+        resumeAttempts = 0
+        nextResume = .distantPast
+        if preferences.resumeProfileID != id { preferences.resumeProfileID = id }
+    }
+
+    /// Brings the chosen curve back once control is possible again, backing off after each try.
+    private func resumeIntendedProfile() {
+        if let runningSince, Date().timeIntervalSince(runningSince) > 60 { resumeAttempts = 0 }
+        guard preferences.resumesControl, let id = preferences.resumeProfileID,
+              pendingActivation == nil, !activationInFlight, activeProfile == nil, overrideRPM == nil,
+              !isPreparingControl, !isRecoveringControl, canApply,
+              resumeAttempts < Self.resumeAttemptLimit, Date() >= nextResume else { return }
+        guard let value = profiles.first(where: { $0.id == id }) else {
+            rememberIntent(nil)
+            return
+        }
+        resumeAttempts += 1
+        nextResume = Date().addingTimeInterval(min(300, 5 * pow(2, Double(resumeAttempts))))
+        pendingActivation = ProfileActivation(profile: value, unattended: true)
+        scheduleProfileActivation()
+    }
+
+    private func updateControlActivity() {
+        let controlling = activeProfile != nil || overrideRPM != nil || isPreparingControl
+        if controlling, controlActivity == nil {
+            controlActivity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                                    reason: "Fan control heartbeat")
+        } else if !controlling, let controlActivity {
+            ProcessInfo.processInfo.endActivity(controlActivity)
+            self.controlActivity = nil
+        }
+    }
+
+    private func noteFallback(_ cause: String?) {
+        let cause = cause ?? "the control service ended custom control"
+        fallbackCause = cause
+        NSLog("Fannic returned to System Automatic: %@", cause)
+    }
+
     func persist() {
         guard !savingBlocked else { return }
         do { try persistence.save(profiles) }
@@ -287,6 +380,7 @@ import FanlineHardware
             guard let index = profiles.firstIndex(where: { $0.id == checked.id }) else { return }
             profiles[index] = checked
             if save { persist() }
+            scheduleLiveSync()
         } catch { self.error = error.localizedDescription }
     }
 
@@ -366,6 +460,7 @@ import FanlineHardware
             self.selectedPointID = profiles[index].points.first?.id
         }
         persist()
+        scheduleLiveSync()
     }
 
     func addPoint() {
@@ -417,6 +512,7 @@ import FanlineHardware
             activationStatus = nil
         }
         guard activeProfile?.id != selectedProfileID, submittedProfile?.id != selectedProfileID else { error = L10n.tr("Restore system automatic before deleting the running profile."); return }
+        if preferences.resumeProfileID == selectedProfileID { rememberIntent(nil) }
         profiles.removeAll { $0.id == selectedProfileID }
         select(profiles[0].id)
         persist()
@@ -465,9 +561,11 @@ import FanlineHardware
                 self.sleeping = true
                 self.telemetryRevision += 1
                 await self.stopProfileActivationForLifecycle()
+                let curveWasRunning = self.activeProfile != nil
                 if self.activeProfile != nil || self.overrideRPM != nil || self.isPreparingControl || self.isRecoveringControl {
-                    _ = await self.restoreAutomatic(showError: false)
+                    _ = await self.restoreAutomatic(showError: false, keepsIntent: true)
                 }
+                if curveWasRunning { self.noteFallback("the Mac went to sleep") }
                 self.connection.invalidate()
             }
         }
@@ -483,6 +581,9 @@ import FanlineHardware
                 self.submittedProfile = nil
                 self.submittedOverrideRPM = nil
                 self.lastDisplayRefresh = .distantPast
+                // The service hands the fans back once more as it wakes; resume after that.
+                self.resumeAttempts = 0
+                self.nextResume = Date().addingTimeInterval(5)
                 await self.refreshTelemetry()
             }
         }
@@ -516,12 +617,16 @@ import FanlineHardware
                 guard !sleeping, !shuttingDown, !Task.isCancelled else { return }
                 helperConnected = true
                 let localSnapshot = snapshot?.controlAvailability == "readOnly" ? snapshot : nil
+                let curveWasRunning = activeProfile != nil
                 consume(reply, updateSnapshot: updateDisplay || snapshot?.controlAvailability != "available")
+                if curveWasRunning, activeProfile == nil, !isPreparingControl { noteFallback(reply.error) }
                 controlConnectionError = (reply.error ?? reply.snapshot?.controlReason).map { L10n.tr($0) }
                 if let sample = reply.snapshot, !sample.fans.isEmpty {
                     needsLocalTelemetry = false
                     if updateDisplay { lastDisplayRefresh = Date() }
                     hardwareError = sample.temperature == nil ? L10n.tr("Temperature is unavailable; fan speed monitoring is active.") : nil
+                    syncRunningProfile()
+                    resumeIntendedProfile()
                     scheduleProfileActivation()
                     return
                 }
@@ -536,6 +641,7 @@ import FanlineHardware
                 needsLocalTelemetry = true
                 controlConnectionError = L10n.tr("Control service unavailable. %@", L10n.tr(error.localizedDescription))
                 connection.invalidate()
+                if activeProfile != nil { noteFallback("the control service stopped responding") }
                 activeProfile = nil
                 overrideRPM = nil
                 overrideUntil = nil
@@ -601,6 +707,8 @@ import FanlineHardware
             }
             controlTitle = activeProfile?.name ?? "Curve active"
             overrideRPM = nil; overrideUntil = nil
+            fallbackCause = nil
+            if runningSince == nil { runningSince = Date() }
         case "override":
             activeProfile = nil
             overrideRPM = submittedOverrideRPM ?? overrideRPM
@@ -614,9 +722,10 @@ import FanlineHardware
             activeProfile = nil; overrideRPM = nil; overrideUntil = nil
         }
         if !isPreparingControl { submittedProfile = nil; submittedOverrideRPM = nil }
+        if reply.mode != "profile" { runningSince = nil }
     }
 
-    func applyProfile(_ requestedProfile: FanProfile? = nil) async {
+    func applyProfile(_ requestedProfile: FanProfile? = nil, announce: Bool = true, alertsOnFailure: Bool = true) async {
         guard canApply else { return }
         isBusy = true
         defer { isBusy = false }
@@ -630,15 +739,17 @@ import FanlineHardware
             if let failure = reply.error { throw LibraryError.message(L10n.tr(failure)) }
             if reply.mode == "preparing" {
                 submittedProfile = value
-                message = L10n.tr("Preparing fan control. System Automatic cancels the handoff.")
+                if announce { message = L10n.tr("Preparing fan control. System Automatic cancels the handoff.") }
                 return
             }
             guard reply.mode == "profile" else { throw LibraryError.message(L10n.tr("The service did not confirm curve control.")) }
             activeProfile = value
             controlTitle = value.name
-            message = L10n.tr("%@ is now running.", value.name)
+            if announce { message = L10n.tr("%@ is now running.", value.name) }
         } catch {
-            if !sleeping && !shuttingDown && !Task.isCancelled { self.error = error.localizedDescription }
+            guard !sleeping, !shuttingDown, !Task.isCancelled else { return }
+            if alertsOnFailure { self.error = error.localizedDescription }
+            else { noteFallback(error.localizedDescription) }
         }
     }
 
@@ -646,6 +757,8 @@ import FanlineHardware
         guard canApply else { return }
         pendingActivation = nil
         activationStatus = nil
+        fallbackCause = nil
+        rememberIntent(nil)
         isBusy = true
         defer { isBusy = false }
         do {
@@ -665,10 +778,15 @@ import FanlineHardware
         } catch { self.error = error.localizedDescription }
     }
 
-    @discardableResult func restoreAutomatic(showError: Bool = true, cancelPending: Bool = true) async -> Bool {
+    /// `keepsIntent` marks a hand-back Fanline makes on its own, such as for sleep or quitting.
+    @discardableResult func restoreAutomatic(showError: Bool = true, cancelPending: Bool = true, keepsIntent: Bool = false) async -> Bool {
         if cancelPending {
             pendingActivation = nil
             activationStatus = nil
+        }
+        if !keepsIntent {
+            fallbackCause = nil
+            rememberIntent(nil)
         }
         if activationInFlight && isBusy {
             restoreAfterActivation = true
@@ -693,13 +811,14 @@ import FanlineHardware
     func shutdown() async {
         shuttingDown = true
         await stopProfileActivationForLifecycle()
+        liveSync?.cancel()
         polling?.cancel()
         polling = nil
         servicePolling?.cancel()
         servicePolling = nil
         persist()
         if activeProfile != nil || overrideRPM != nil || isPreparingControl || isRecoveringControl {
-            _ = await restoreAutomatic(showError: false)
+            _ = await restoreAutomatic(showError: false, keepsIntent: true)
         }
         connection.invalidate()
     }

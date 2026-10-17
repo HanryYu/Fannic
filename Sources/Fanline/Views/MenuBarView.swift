@@ -11,11 +11,13 @@ enum MenuBarPanelLayout {
 
 struct MenuBarView: View {
     @Bindable var store: AppStore
-    /// The open main window, when one exists; avoids stacking duplicate windows.
-    var mainWindow: () -> NSWindow? = { nil }
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
+    /// Where the status item sits above the panel, so the pointer can aim at it.
+    var arrowX: CGFloat?
+    var showMainWindow: () -> Void = {}
+    var showSettings: () -> Void = {}
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var duration = 900.0
+    @State private var scrub: SparklinePoint?
 
     var speeds: [Int] {
         TemporarySpeedPresetModel.resolvedValues(
@@ -25,53 +27,40 @@ struct MenuBarView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             header
-            MenuMonitorCard(store: store)
+            hero
+            fanTiles
             controlSection
             if !speeds.isEmpty { speedSection }
             if let notice { noticeLine(notice.text, failure: notice.failure) }
             footer
         }
         .padding(12)
+        .padding(.top, arrowX == nil ? 0 : MenuPanelShape.arrowSize.height)
         .frame(width: MenuBarPanelLayout.width)
+        .foregroundStyle(Color.white)
+        .fanlineAtmosphere(store.snapshot?.temperature, in: MenuPanelShape(arrowX: arrowX))
         .onAppear { duration = store.preferences.defaultDuration }
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 32, height: 32)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 7) {
-                    Text(verbatim: "Fannic")
-                        .font(.system(size: 13, weight: .semibold))
-                    HStack(spacing: 5) {
-                        Circle().fill(statusColor).frame(width: 6, height: 6)
-                        Text(store.controlTitle)
-                            .font(.system(size: 11, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 7)
-                    .frame(height: 19)
-                    .background(Color.primary.opacity(0.07), in: Capsule())
-                }
-                Text(detail)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+        HStack(spacing: 7) {
+            Circle().fill(statusColor).frame(width: 6, height: 6)
+            Text(store.controlTitle)
+                .font(.system(size: 14, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 8)
+            if let state = store.snapshot?.thermalState, state != "unknown" {
+                Label(L10n.tr(state).localizedCapitalized, systemImage: FanlineReading.thermalSymbol(state))
+                    .labelStyle(.titleAndIcon)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Ink.secondary)
                     .lineLimit(1)
+                    .fixedSize()
             }
-            Spacer(minLength: 0)
-            Button {
-                // Let the panel resign key before the window is presented and activated.
-                DispatchQueue.main.async {
-                    openSettings()
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-            } label: {
+            Button(action: showSettings) {
                 Image(systemName: "gearshape")
                     .font(.system(size: 13, weight: .medium))
                     .frame(width: 28, height: 28)
@@ -84,9 +73,57 @@ struct MenuBarView: View {
         }
     }
 
+    /// The reading the panel is about, set the way Weather sets the current temperature.
+    private var hero: some View {
+        let unit = store.preferences.temperatureUnit
+        let temperature = FanlineReading.degrees(store.snapshot?.temperature, in: unit)
+        return HStack(alignment: .bottom, spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(temperature)
+                    .font(FanlineType.display(58))
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: temperature)
+                    .frame(height: 60)
+                Text(detail)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Ink.secondary)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L10n.tr("Temperature"))
+            .accessibilityValue("\(temperature), \(detail)")
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 5) {
+                Sparkline(points: FanlineReading.temperatureSeries(store.history), window: AppStore.historyWindow, scrub: $scrub)
+                    .frame(width: 136, height: 42)
+                Text(scrub.map { FanlineReading.stamped(FanlineReading.degrees($0.value, in: unit), at: $0.time,
+                                                        locale: store.preferences.language.locale) }
+                     ?? FanlineReading.highLow(store.history, in: unit) ?? L10n.tr("Temperature · last 5 minutes"))
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Ink.secondary)
+                    .lineLimit(1)
+                    .help(L10n.tr("Temperature · last 5 minutes"))
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder private var fanTiles: some View {
+        let fans = store.snapshot?.fans ?? []
+        if let fan = fans.first, fans.count == 1 {
+            // A lone fan has the row to itself, so it carries its recent speed too.
+            FanTile(fan: fan, history: store.history)
+        } else if !fans.isEmpty {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
+                ForEach(fans, id: \.id) { FanTile(fan: $0) }
+            }
+        }
+    }
+
     private var statusColor: Color {
-        if store.snapshot == nil { return store.hardwareError == nil ? .secondary : .orange }
-        return .green
+        if store.snapshot == nil { return store.hardwareError == nil ? Ink.tertiary : .orange }
+        return Ink.live
     }
 
     private var detail: String {
@@ -105,8 +142,9 @@ struct MenuBarView: View {
     }
 
     private var controlSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            sectionTitle(L10n.tr("Fan control"))
+        VStack(alignment: .leading, spacing: 5) {
+            TileHeader(title: L10n.tr("Fan control"), systemImage: "slider.horizontal.3")
+                .padding(.horizontal, 7)
             VStack(spacing: 1) {
                 MenuChoiceRow(
                     title: L10n.tr("System Automatic"),
@@ -118,7 +156,7 @@ struct MenuBarView: View {
                         .font(.system(size: 9, weight: .bold))
                         .tracking(0.5)
                         .textCase(.uppercase)
-                        .foregroundStyle(store.systemAutomaticActive ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(store.systemAutomaticActive ? Color.white : Ink.secondary)
                 }
                 if Double(store.profiles.count) > MenuBarPanelLayout.visibleProfiles {
                     ScrollViewReader { proxy in
@@ -130,9 +168,11 @@ struct MenuBarView: View {
                     profileRows
                 }
             }
-            .padding(4)
-            .fanlinePanel()
         }
+        .padding(.horizontal, 4)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+        .fanlineTile()
     }
 
     private var profileRows: some View {
@@ -155,12 +195,12 @@ struct MenuBarView: View {
     }
 
     private var speedSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                sectionTitle(L10n.tr("Temporary speed"))
+                TileHeader(title: L10n.tr("Temporary speed"), systemImage: "timer")
                 Text(L10n.tr("RPM"))
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Ink.tertiary)
                 Spacer(minLength: 0)
                 Menu {
                     Picker(L10n.tr("Restore automatic after"), selection: $duration) {
@@ -191,6 +231,8 @@ struct MenuBarView: View {
                 }
             }
         }
+        .padding(11)
+        .fanlineTile()
         .disabled(!store.canApply)
     }
 
@@ -204,126 +246,27 @@ struct MenuBarView: View {
 
     private var notice: (text: String, failure: Bool)? {
         if let error = store.error { return (error, true) }
-        if let issue = store.controlSetupIssue ?? store.hardwareError { return (issue, false) }
+        if let issue = store.controlSetupIssue ?? store.hardwareError ?? store.fallbackNotice { return (issue, false) }
         return nil
     }
 
     private func noticeLine(_ text: String, failure: Bool) -> some View {
         Label(text, systemImage: "exclamationmark.circle")
             .font(.system(size: 11))
-            .foregroundStyle(failure ? Color.red : Color.secondary)
+            .foregroundStyle(failure ? Ink.warning : Ink.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 2)
     }
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Button(L10n.tr("Open Fanline")) {
-                if let window = mainWindow(), window.isVisible || window.isMiniaturized {
-                    window.deminiaturize(nil)
-                    window.makeKeyAndOrderFront(nil)
-                } else {
-                    openWindow(id: "main")
-                }
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            .buttonStyle(FanlineControlStyle())
+            Button(L10n.tr("Open Fanline"), action: showMainWindow)
+                .buttonStyle(FanlineControlStyle())
             Spacer(minLength: 0)
             Button(L10n.tr("Quit Fanline")) { NSApp.terminate(nil) }
                 .buttonStyle(MenuQuietButtonStyle(shape: .rounded))
                 .keyboardShortcut("q")
         }
-    }
-
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(.leading, 2)
-    }
-}
-
-private struct MenuMonitorCard: View {
-    @Bindable var store: AppStore
-
-    private struct Readout: Identifiable {
-        let id: String
-        let title: String
-        let caption: String
-        let fraction: Double?
-        var marker: Double?
-        var tint: Color = .accentColor
-        let value: String
-        let unit: String
-    }
-
-    private var readouts: [Readout] {
-        let unit = store.preferences.temperatureUnit
-        let snapshot = store.snapshot
-        let state = snapshot?.thermalState ?? "unknown"
-        var result = [Readout(
-            id: "temperature",
-            title: L10n.tr("Temperature"),
-            caption: state == "unknown" ? FanlineReading.missing : L10n.tr(state).localizedCapitalized,
-            fraction: snapshot?.temperature.flatMap { FanlineReading.fraction($0, in: FanlineReading.temperatureRange) },
-            tint: FanlineReading.temperatureTint(snapshot?.temperature),
-            value: snapshot?.temperature.map { String(format: "%.0f", unit.display($0)) } ?? FanlineReading.missing,
-            unit: unit.symbol
-        )]
-        for fan in snapshot?.fans ?? [] {
-            result.append(Readout(
-                id: "fan-\(fan.id)",
-                title: FanlineReading.name(of: fan),
-                caption: "\(FanlineReading.rpm(fan.minRPM))–\(FanlineReading.rpm(fan.maxRPM))",
-                fraction: FanlineReading.fraction(of: fan),
-                marker: FanlineReading.targetFraction(of: fan),
-                value: FanlineReading.rpm(fan.actualRPM),
-                unit: L10n.tr("RPM")
-            ))
-        }
-        return result
-    }
-
-    var body: some View {
-        let readouts = readouts
-        VStack(spacing: 0) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: min(3, readouts.count)), spacing: 12) {
-                ForEach(readouts) { readout in
-                    VStack(spacing: 5) {
-                        DialGauge(fraction: readout.fraction, marker: readout.marker, tint: readout.tint,
-                                  value: readout.value, unit: readout.unit)
-                            .frame(width: 84, height: 84)
-                        VStack(spacing: 1) {
-                            Text(readout.title)
-                                .font(.system(size: 11, weight: .medium))
-                            Text(readout.caption)
-                                .font(.system(size: 9.5).monospacedDigit())
-                                .foregroundStyle(.tertiary)
-                        }
-                        .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(readout.title)
-                    .accessibilityValue("\(readout.value) \(readout.unit)")
-                }
-            }
-            .padding(.horizontal, 6)
-            .padding(.top, 14)
-            .padding(.bottom, 11)
-            Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 1)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(L10n.tr("Temperature · last 5 minutes"))
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                TemperatureTrend(samples: store.history, window: AppStore.historyWindow, unit: store.preferences.temperatureUnit)
-                    .frame(height: 36)
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 9)
-            .padding(.bottom, 11)
-        }
-        .fanlinePanel(cornerRadius: 12)
     }
 }
 
@@ -350,7 +293,6 @@ private struct MenuChoiceRow<Leading: View>: View {
                 case .active:
                     Image(systemName: "checkmark")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Color.accentColor)
                 case .pending:
                     ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
                 case .idle:
@@ -375,19 +317,19 @@ private struct MenuChoiceRow<Leading: View>: View {
         let dimmed: Bool
 
         func makeBody(configuration: Configuration) -> some View {
-            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             configuration.label
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(Color.white)
                 .background {
-                    shape.fill(fill).overlay { shape.fill(Color.primary.opacity(configuration.isPressed ? 0.06 : 0)) }
+                    shape.fill(fill).overlay { shape.fill(Color.white.opacity(configuration.isPressed ? 0.06 : 0)) }
                 }
                 .opacity(dimmed ? 0.42 : 1)
         }
     }
 
     private var fill: Color {
-        if state == .active { return Color.accentColor.opacity(0.14) }
-        return hovered && available ? Color.primary.opacity(0.07) : .clear
+        if state == .active { return Color.white.opacity(0.17) }
+        return hovered && available ? Color.white.opacity(0.08) : .clear
     }
 }
 
@@ -409,14 +351,14 @@ private struct MenuSpeedChipStyle: ButtonStyle {
             let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
             configuration.label
                 .font(FanlineType.numeral(12, weight: .medium))
-                .foregroundStyle(selected ? Color.white : Color.primary.opacity(isEnabled ? 0.9 : 0.35))
+                .foregroundStyle(selected ? Color.black.opacity(0.82) : Color.white.opacity(isEnabled ? 0.94 : 0.4))
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
                 .background {
-                    shape.fill(selected ? Color.accentColor : Color.primary.opacity(hovered && isEnabled ? 0.11 : 0.06))
+                    shape.fill(Color.white.opacity(selected ? 0.94 : hovered && isEnabled ? 0.18 : 0.10))
                         .overlay { shape.fill(Color.black.opacity(configuration.isPressed ? 0.12 : 0)) }
                 }
-                .overlay { shape.strokeBorder(Color.primary.opacity(selected ? 0 : 0.09), lineWidth: 1 / displayScale) }
+                .overlay { shape.strokeBorder(Color.white.opacity(selected ? 0 : 0.10), lineWidth: 1 / displayScale) }
                 .contentShape(shape)
                 .onHover { hovered = $0 }
         }
@@ -437,10 +379,10 @@ private struct MenuQuietButtonStyle: ButtonStyle {
         @State private var hovered = false
 
         var body: some View {
-            let fill = Color.primary.opacity(configuration.isPressed ? 0.16 : hovered ? 0.11 : shape == .circle ? 0.07 : 0)
+            let fill = Color.white.opacity(configuration.isPressed ? 0.24 : hovered ? 0.18 : shape == .circle ? 0.12 : 0)
             configuration.label
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color.primary.opacity(hovered ? 0.9 : 0.62))
+                .foregroundStyle(Color.white.opacity(hovered ? 1 : 0.78))
                 .padding(.horizontal, shape == .circle ? 0 : 10)
                 .frame(minHeight: 28)
                 .background {

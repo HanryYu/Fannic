@@ -15,6 +15,8 @@ import FanlineCore
     private var item: NSStatusItem?
     private var panel: MenuPanel?
     private var outsideClicks: Any?
+    private var visibilityObservation: NSKeyValueObservation?
+    private var keyWindowObserver: NSObjectProtocol?
     private var anchorTop: CGFloat = 0
 
     init(store: AppStore, showMainWindow: @escaping () -> Void, showSettings: @escaping () -> Void) {
@@ -24,6 +26,16 @@ import FanlineCore
         super.init()
         animator.attach(to: store)
         observe()
+        // Another of the app's windows taking focus ends the panel, as a menu would.
+        keyWindowObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let window = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let self, let window, window !== self.panel else { return }
+                self.close()
+            }
+        }
     }
 
     private func observe() {
@@ -35,6 +47,7 @@ import FanlineCore
     private func render() {
         guard store.preferences.appVisibility.showsMenuBar else {
             close()
+            visibilityObservation = nil
             if let item { NSStatusBar.system.removeStatusItem(item) }
             item = nil
             return
@@ -55,10 +68,19 @@ import FanlineCore
     private func install() -> NSStatusItem {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.autosaveName = "io.fanline.status"
+        item.behavior = .removalAllowed
         item.button?.target = self
         item.button?.action = #selector(toggle)
         item.button?.sendAction(on: .leftMouseDown)
         item.button?.setAccessibilityLabel("Fannic")
+        // Command-dragging the item out of the menu bar hides it, matching the Settings choice.
+        visibilityObservation = item.observe(\.isVisible, options: [.new]) { [weak self] item, _ in
+            let removed = !item.isVisible
+            MainActor.assumeIsolated {
+                guard removed, let self, self.store.preferences.appVisibility.showsMenuBar else { return }
+                self.store.preferences.appVisibility = .hidden
+            }
+        }
         self.item = item
         return item
     }

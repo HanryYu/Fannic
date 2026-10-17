@@ -404,7 +404,11 @@ final class FanlineHelperEngineTests: XCTestCase {
                 if !enabled { throw FanlineIPCError.hardwareFailure("injected handoff release failure") }
             }
         )
-        let engine = FanlineHelperEngine(operations: operations, stateURL: nil)
+        let engine = FanlineHelperEngine(
+            operations: operations,
+            stateURL: nil,
+            clock: FanlineHelperClock(now: { clock.now() }, uptimeNanoseconds: { clock.uptime() })
+        )
         XCTAssertEqual(engine.process(.override(rpm: 2_000, duration: 10)).mode, "preparing")
 
         let cancelled = engine.process(.cancel)

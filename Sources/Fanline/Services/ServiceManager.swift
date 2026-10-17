@@ -20,7 +20,8 @@ import FanlineCore
 }
 
 @MainActor @Observable final class ServiceManager: AppServiceManaging {
-    private let helper = SMAppService.daemon(plistName: "io.fanline.helper.plist")
+    private static let helperPlistName = "io.fanline.helper.plist"
+    private let helper = SMAppService.daemon(plistName: ServiceManager.helperPlistName)
     private(set) var status: SMAppService.Status = .notRegistered
     private(set) var loginStatus: SMAppService.Status = .notRegistered
     private(set) var loginEnabled = false
@@ -74,7 +75,9 @@ import FanlineCore
         isUpdating = true
         controlError = nil
         defer { isUpdating = false; refresh() }
-        do { try await helper.unregister() } catch { controlError = error.localizedDescription }
+        // A local service value can be handed to the async call without sharing main-actor state.
+        let service = SMAppService.daemon(plistName: Self.helperPlistName)
+        do { try await service.unregister() } catch { controlError = error.localizedDescription }
     }
 
     func setLoginEnabled(_ value: Bool) async {

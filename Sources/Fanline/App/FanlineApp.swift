@@ -32,33 +32,32 @@ import FanlineCore
                 }
             }
         Settings { SettingsView(store: store).environment(\.locale, store.preferences.language.locale) }
-        MenuBarExtra(isInserted: Binding(
-            get: { store.preferences.appVisibility.showsMenuBar },
-            set: { inserted in
-                if !inserted { store.preferences.appVisibility = .hidden }
-                else if !store.preferences.appVisibility.showsMenuBar { store.preferences.appVisibility = .menuBarOnly }
-            }
-        )) {
-            MenuBarView(store: store, mainWindow: { [delegate] in delegate.mainWindow })
-                .environment(\.locale, store.preferences.language.locale)
-        } label: {
-            Image(nsImage: MenuBarFanIcon.image)
-                .renderingMode(.template)
-                .frame(width: 18, height: 18)
-                .accessibilityLabel("Fannic")
-            if !store.menuBarText.isEmpty { Text(store.menuBarText) }
-        }.menuBarExtraStyle(.window)
     }
 }
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var store: AppStore?
     var openMainWindow: (() -> Void)?
+    var openSettingsWindow: (() -> Void)?
     weak var mainWindow: NSWindow?
     private var terminating = false
+    private var menuBar: MenuBarController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         observeVisibility()
+        if let store = Self.store {
+            let menuBar = MenuBarController(store: store) { [weak self] in
+                MenuBarView(
+                    store: store,
+                    mainWindow: { [weak self] in self?.mainWindow },
+                    openMainWindow: { [weak self] in self?.openMainWindow?() },
+                    openSettings: { [weak self] in self?.openSettingsWindow?() }
+                )
+                .environment(\.locale, store.preferences.language.locale)
+            }
+            menuBar.start()
+            self.menuBar = menuBar
+        }
         NSApp.activate(ignoringOtherApps: true)
         Self.store?.startMonitoring()
     }
@@ -101,12 +100,16 @@ private struct MainWindowContent: View {
     @Bindable var store: AppStore
     let delegate: AppDelegate
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         ContentView(store: store)
             .environment(\.locale, store.preferences.language.locale)
             .background(MainWindowReference(delegate: delegate))
-            .onAppear { delegate.openMainWindow = { openWindow(id: "main") } }
+            .onAppear {
+                delegate.openMainWindow = { openWindow(id: "main") }
+                delegate.openSettingsWindow = { openSettings() }
+            }
     }
 }
 

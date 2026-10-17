@@ -13,8 +13,8 @@ struct MenuBarView: View {
     @Bindable var store: AppStore
     /// The open main window, when one exists; avoids stacking duplicate windows.
     var mainWindow: () -> NSWindow? = { nil }
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
+    var openMainWindow: () -> Void = {}
+    var openSettings: () -> Void = {}
     @State private var duration = 900.0
 
     var speeds: [Int] {
@@ -223,7 +223,7 @@ struct MenuBarView: View {
                     window.deminiaturize(nil)
                     window.makeKeyAndOrderFront(nil)
                 } else {
-                    openWindow(id: "main")
+                    openMainWindow()
                 }
                 NSApp.activate(ignoringOtherApps: true)
             }

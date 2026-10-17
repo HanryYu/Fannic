@@ -41,11 +41,20 @@ public enum AppLanguage: String, Codable, CaseIterable, Sendable {
 }
 
 public enum L10n {
-    private static let bundles: [String: Bundle] = {
-        var result: [String: Bundle] = [:]
+    /// Reads each Localizable.strings table directly, since SwiftPM versions differ
+    /// in bundle layout and in the case of localization directory names.
+    private static let tables: [String: [String: String]] = {
+        guard let resources = Bundle.module.resourceURL,
+              let entries = try? FileManager.default.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil)
+        else { return [:] }
+        var result: [String: [String: String]] = [:]
         for language in ["en", "zh-Hans"] {
-            if let path = Bundle.module.path(forResource: language, ofType: "lproj"),
-               let bundle = Bundle(path: path) { result[language] = bundle }
+            guard let directory = entries.first(where: {
+                      $0.pathExtension == "lproj" && $0.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(language) == .orderedSame
+                  }),
+                  let table = NSDictionary(contentsOf: directory.appendingPathComponent("Localizable.strings")) as? [String: String]
+            else { continue }
+            result[language] = table
         }
         return result
     }()
@@ -59,7 +68,7 @@ public enum L10n {
         let identifier = language.resolvedIdentifier()
         // The privileged helper emits stable English diagnostics and runs outside
         // the app resource bundle. English also remains a resource-free fallback.
-        let translation = identifier == "en" ? key : (bundles[identifier]?.localizedString(forKey: key, value: key, table: nil) ?? key)
+        let translation = identifier == "en" ? key : (tables[identifier]?[key] ?? key)
         guard !arguments.isEmpty else { return translation }
         return String(format: translation, locale: Locale(identifier: identifier), arguments: arguments)
     }

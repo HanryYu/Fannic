@@ -81,7 +81,19 @@ The menu bar panel adapts its atmosphere to live Mac temperatures—cool sky blu
 
 ## Installation
 
-### Option 1: Download Release DMG (Recommended)
+### Option 1: Homebrew (Recommended)
+
+```sh
+brew install --cask HanryYu/tap/fannic
+```
+
+To upgrade later:
+
+```sh
+brew upgrade --cask HanryYu/tap/fannic
+```
+
+### Option 2: Download Release DMG
 
 1. Download the latest `Fannic-<version>-arm64.dmg` from [GitHub Releases](https://github.com/HanryYu/Fannic/releases).
 2. Open the DMG and drag **Fannic.app** into **Applications**.
@@ -95,7 +107,7 @@ The menu bar panel adapts its atmosphere to live Mac temperatures—cool sky blu
 > codesign --verify --deep --strict --verbose=2 /Applications/Fannic.app
 > ```
 
-### Option 2: Build from Source
+### Option 3: Build from Source
 
 See [Building from Source](#building-from-source) below.
 

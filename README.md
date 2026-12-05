@@ -89,11 +89,11 @@ The menu bar panel adapts its atmosphere to live Mac temperatures—cool sky blu
    - Read-only fan and temperature monitoring starts immediately.
    - To enable custom curves and fixed-RPM overrides, open **Settings → Control** (`⌘,`) and authorize the background helper service.
 
-> **Signature Verification:** Release builds are signed with an Apple Developer ID (`--options runtime --timestamp`). You can verify any downloaded bundle before running it:
+> **Code Signing & Notarization:** Release builds are signed with an Apple Developer ID (`--options runtime --timestamp`), notarized by Apple, and stapled for Gatekeeper. You can verify any downloaded image or bundle before running it:
 > ```sh
+> spctl --assess --type execute --verbose=2 /Applications/Fannic.app
 > codesign --verify --deep --strict --verbose=2 /Applications/Fannic.app
 > ```
-> If a build is not yet Apple-notarized, macOS Gatekeeper may prompt on first launch; you can approve it in **System Settings → Privacy & Security** or build from source.
 
 ### Option 2: Build from Source
 

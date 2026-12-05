@@ -1,0 +1,28 @@
+# Build & packaging artifacts
+.build/
+.swiftpm/
+dist/
+work/
+
+# macOS & Xcode
+.DS_Store
+*.xcuserstate
+DerivedData/
+
+# Certificates, signing keys & secrets
+*.p12
+*.p8
+*.cer
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+.env
+.env.*
+
+# Local agent / editor workspace files
+.agents/
+.claude/
+.codex/
+skills-lock.json
+design-qa.md

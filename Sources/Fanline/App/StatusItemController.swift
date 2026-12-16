@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 import Observation
 import FanlineCore
@@ -16,6 +17,7 @@ import FanlineCore
     private let showMainWindow: () -> Void
     private let showSettings: () -> Void
     private var item: NSStatusItem?
+    private var fanOverlay: StatusBarFanOverlayView?
     private var panel: MenuPanel?
     private var outsideClicks: Any?
     private var keyWindowObserver: NSObjectProtocol?
@@ -58,6 +60,9 @@ import FanlineCore
     private func render() {
         guard store.preferences.appVisibility.showsMenuBar else {
             close()
+            fanOverlay?.stopAnimating()
+            fanOverlay?.removeFromSuperview()
+            fanOverlay = nil
             if let item { NSStatusBar.system.removeStatusItem(item) }
             item = nil
             return
@@ -68,16 +73,47 @@ import FanlineCore
             item.isVisible = true
         }
         guard let button = item.button else { return }
-        let image = MenuBarFanIcon.image(step: animator.step, badge: store.menuBarBadge)
-        if button.image !== image { button.image = image }
+        let badge = store.menuBarBadge
         let text = store.menuBarText
         let desiredPosition: NSControl.ImagePosition = text.isEmpty ? .imageOnly : .imageLeading
+        let turnsPerSecond = animator.turnsPerSecond
+        if turnsPerSecond > 0 {
+            let placeholder = MenuBarFanIcon.placeholderImage(hasBadge: badge != nil)
+            if button.image !== placeholder { button.image = placeholder }
+        } else {
+            fanOverlay?.stopAnimating()
+            fanOverlay?.isHidden = true
+            let image = MenuBarFanIcon.image(step: animator.step, badge: badge)
+            if button.image !== image { button.image = image }
+        }
         if button.title != text || button.imagePosition != desiredPosition {
             button.attributedTitle = NSAttributedString(string: text, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
             ])
             button.imagePosition = desiredPosition
         }
+        if turnsPerSecond > 0 {
+            let overlay = ensureFanOverlay(on: button)
+            overlay.isHidden = false
+            overlay.update(turnsPerSecond: turnsPerSecond, badge: badge)
+            overlay.needsLayout = true
+        }
+    }
+
+    private func ensureFanOverlay(on button: NSStatusBarButton) -> StatusBarFanOverlayView {
+        if let fanOverlay {
+            if fanOverlay.superview !== button {
+                fanOverlay.removeFromSuperview()
+                fanOverlay.frame = button.bounds
+                button.addSubview(fanOverlay)
+            }
+            return fanOverlay
+        }
+        let overlay = StatusBarFanOverlayView(frame: button.bounds)
+        overlay.autoresizingMask = [.width, .height]
+        button.addSubview(overlay)
+        fanOverlay = overlay
+        return overlay
     }
 
     private func install() -> NSStatusItem {
@@ -196,5 +232,170 @@ private struct MenuPanelContent: View {
                 }
             }
             .fixedSize()
+    }
+}
+
+@MainActor private final class StatusBarFanOverlayView: NSView {
+    private static let rotationAnimationKey = "fanRotorSpin"
+
+    private let tintLayer = CALayer()
+    private let compositeMaskLayer = CALayer()
+    private let housingLayer = CALayer()
+    private let rotorContainerLayer = CALayer()
+    private let rotorClipMaskLayer = CALayer()
+    private let bladesLayer = CALayer()
+
+    private var currentTurnsPerSecond = 0.0
+    private var currentBadge: String?
+    private var currentScale: CGFloat = 0
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+
+        housingLayer.contentsGravity = .resizeAspect
+        bladesLayer.contentsGravity = .resizeAspect
+        rotorClipMaskLayer.contentsGravity = .resize
+
+        rotorContainerLayer.addSublayer(bladesLayer)
+        compositeMaskLayer.addSublayer(rotorContainerLayer)
+        compositeMaskLayer.addSublayer(housingLayer)
+        tintLayer.mask = compositeMaskLayer
+        layer?.addSublayer(tintLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func layout() {
+        super.layout()
+        updateLayerGeometry()
+        updateTintColor()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateTintColor()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if currentTurnsPerSecond > 0 {
+            update(turnsPerSecond: currentTurnsPerSecond, badge: currentBadge)
+        }
+    }
+
+    func update(turnsPerSecond: Double, badge: String?) {
+        let scale = resolvedBackingScale
+        let assetsChanged = currentBadge != badge || currentScale != scale || housingLayer.contents == nil
+        let speedChanged = abs(currentTurnsPerSecond - turnsPerSecond) > 1e-6 || bladesLayer.animation(forKey: Self.rotationAnimationKey) == nil
+
+        currentBadge = badge
+        currentScale = scale
+
+        if assetsChanged {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            housingLayer.contentsScale = scale
+            housingLayer.contents = MenuBarFanIcon.housingAndBadgeCGImage(badge: badge, scale: scale)
+            bladesLayer.contentsScale = scale
+            bladesLayer.contents = MenuBarFanIcon.bladesCGImage(scale: scale)
+            if let clipMask = MenuBarFanIcon.rotorMaskCGImage(badge: badge, scale: scale) {
+                rotorClipMaskLayer.contentsScale = scale
+                rotorClipMaskLayer.contents = clipMask
+                rotorContainerLayer.mask = rotorClipMaskLayer
+            } else {
+                rotorClipMaskLayer.contents = nil
+                rotorContainerLayer.mask = nil
+            }
+            CATransaction.commit()
+        }
+
+        updateLayerGeometry()
+        updateTintColor()
+
+        if speedChanged {
+            currentTurnsPerSecond = turnsPerSecond
+            applySpinAnimation(turnsPerSecond: turnsPerSecond)
+        }
+    }
+
+    func stopAnimating() {
+        bladesLayer.removeAnimation(forKey: Self.rotationAnimationKey)
+        currentTurnsPerSecond = 0
+    }
+
+    private var resolvedBackingScale: CGFloat {
+        window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    }
+
+    private func applySpinAnimation(turnsPerSecond: Double) {
+        guard turnsPerSecond > 0 else {
+            bladesLayer.removeAnimation(forKey: Self.rotationAnimationKey)
+            return
+        }
+        let currentAngle = (bladesLayer.presentation()?.value(forKeyPath: "transform.rotation.z") as? Double) ?? 0
+        let animation = CABasicAnimation(keyPath: "transform.rotation.z")
+        animation.fromValue = currentAngle
+        animation.toValue = currentAngle - 2 * Double.pi
+        animation.duration = 1 / turnsPerSecond
+        animation.repeatCount = .infinity
+        animation.isRemovedOnCompletion = false
+        bladesLayer.add(animation, forKey: Self.rotationAnimationKey)
+    }
+
+    private func updateLayerGeometry() {
+        let iconSize = MenuBarFanIcon.iconSize(hasBadge: currentBadge != nil)
+        let iconRect: CGRect
+        if let button = superview as? NSStatusBarButton,
+           let cell = button.cell as? NSButtonCell {
+            let cellImageRect = cell.imageRect(forBounds: bounds)
+            if cellImageRect.width > 0 && cellImageRect.height > 0 {
+                iconRect = cellImageRect
+            } else {
+                iconRect = centeredRect(for: iconSize)
+            }
+        } else {
+            iconRect = centeredRect(for: iconSize)
+        }
+
+        let rotorSide = MenuBarFanIcon.rotorSide
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        tintLayer.frame = iconRect
+        compositeMaskLayer.frame = tintLayer.bounds
+        housingLayer.frame = compositeMaskLayer.bounds
+        rotorContainerLayer.frame = compositeMaskLayer.bounds
+        rotorClipMaskLayer.frame = rotorContainerLayer.bounds
+        bladesLayer.bounds = CGRect(x: 0, y: 0, width: rotorSide, height: rotorSide)
+        bladesLayer.position = CGPoint(x: rotorSide / 2, y: rotorSide / 2)
+        CATransaction.commit()
+    }
+
+    private func centeredRect(for size: NSSize) -> CGRect {
+        CGRect(
+            x: floor((bounds.width - size.width) / 2),
+            y: floor((bounds.height - size.height) / 2),
+            width: size.width,
+            height: size.height
+        )
+    }
+
+    private func updateTintColor() {
+        var resolvedColor = NSColor.labelColor.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            resolvedColor = NSColor.labelColor.cgColor
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        tintLayer.backgroundColor = resolvedColor
+        CATransaction.commit()
     }
 }

@@ -45,4 +45,17 @@ import FanlineHardware
         ])
         XCTAssertEqual(store.currentFanSpeed, "—")
     }
+
+    func testMenuBarIconLayerAssetsMatchPlaceholderSizes() {
+        let plainPlaceholder = MenuBarFanIcon.placeholderImage(hasBadge: false)
+        let badgedPlaceholder = MenuBarFanIcon.placeholderImage(hasBadge: true)
+        XCTAssertEqual(plainPlaceholder.size, MenuBarFanIcon.iconSize(hasBadge: false))
+        XCTAssertEqual(badgedPlaceholder.size, MenuBarFanIcon.iconSize(hasBadge: true))
+        XCTAssertGreaterThan(badgedPlaceholder.size.width, plainPlaceholder.size.width)
+        XCTAssertNotNil(MenuBarFanIcon.housingAndBadgeCGImage(badge: nil, scale: 2))
+        XCTAssertNotNil(MenuBarFanIcon.housingAndBadgeCGImage(badge: "A", scale: 2))
+        XCTAssertNotNil(MenuBarFanIcon.bladesCGImage(scale: 2))
+        XCTAssertNil(MenuBarFanIcon.rotorMaskCGImage(badge: nil, scale: 2))
+        XCTAssertNotNil(MenuBarFanIcon.rotorMaskCGImage(badge: "A", scale: 2))
+    }
 }

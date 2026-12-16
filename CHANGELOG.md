@@ -4,6 +4,16 @@ All notable changes to Fannic are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-16
+
+### Performance
+- Replaced 15 FPS CPU timer bitmap redraws of the menu bar fan icon with a GPU-composited Core Animation (`CALayer`) rotor overlay, automatically pausing when the display sleeps or the session is locked.
+- Reduced idle `SMAppService` authorization status checks from every 2 seconds to once every 60 seconds, with immediate refresh on app activation, opening Settings, or helper connection errors.
+- Scaled idle helper telemetry polling to follow the configured display refresh interval while preserving 2-second heartbeat leases during active fan control.
+
+### Fixed
+- Properly removed `NSWorkspace` sleep/wake notification observers during app shutdown.
+
 ## [1.0.0] - 2026-12-04
 
 ### Added

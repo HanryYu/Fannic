@@ -73,6 +73,10 @@ import FanlineCore
         Self.store?.startMonitoring()
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Self.store?.refreshServiceStatusNow()
+    }
+
     func adopt(openMainWindow: @escaping () -> Void) {
         sceneOpenMainWindow = openMainWindow
     }
@@ -90,6 +94,7 @@ import FanlineCore
 
     func showSettings(section: SettingsSection? = nil) {
         if let section { Self.store?.settingsSection = section }
+        Self.store?.refreshServiceStatusNow()
         guard let window = settingsWindow ?? makeSettingsWindow() else { return }
         if !window.isVisible { window.center() }
         window.deminiaturize(nil)

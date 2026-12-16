@@ -123,6 +123,8 @@ import FanlineHardware
     private var wakeObserver: NSObjectProtocol?
     private var sleeping = false
     private var lastDisplayRefresh = Date.distantPast
+    private var lastServiceStatusRefresh = Date.distantPast
+    private static let serviceStatusRefreshInterval: TimeInterval = 60
 
     init(persistence: ProfilePersistence = ProfilePersistence(), preferences: Preferences = Preferences.load(), persistPreferences: Bool = true, monitoringEnabled: Bool = true, monitor: any HardwareMonitoring = HardwareMonitor(), connection: any FanControlConnecting = HelperConnection(), serviceManager: any AppServiceManaging = ServiceManager(), updater: any AppUpdating = AppUpdater()) {
         self.connection = connection
@@ -632,17 +634,38 @@ import FanlineHardware
             while !Task.isCancelled {
                 guard let self else { return }
                 if !self.sleeping && !self.isBusy { await self.refreshTelemetry() }
-                try? await Task.sleep(for: .seconds(2))
+                let needsHeartbeat = self.activeProfile != nil
+                    || self.overrideRPM != nil
+                    || self.isPreparingControl
+                    || self.isRecoveringControl
+                    || self.pendingActivation != nil
+                    || !self.helperConnected
+                    || self.serviceManager.status != .enabled
+                let interval = needsHeartbeat ? 2.0 : max(2.0, self.preferences.monitoringInterval)
+                try? await Task.sleep(for: .seconds(interval))
             }
         }
+    }
+
+    func refreshServiceStatusNow() {
+        serviceManager.refresh()
+        lastServiceStatusRefresh = Date()
     }
 
     func refreshTelemetry() async {
         guard !sleeping, !shuttingDown, !refreshingControl, !isBusy else { return }
         refreshingControl = true
         defer { refreshingControl = false }
-        serviceManager.refresh()
-        let updateDisplay = Date().timeIntervalSince(lastDisplayRefresh) >= preferences.monitoringInterval
+        let now = Date()
+        let needsServiceRefresh = serviceManager.status != .enabled
+            || !helperConnected
+            || pendingActivation != nil
+            || now.timeIntervalSince(lastServiceStatusRefresh) >= Self.serviceStatusRefreshInterval
+        if needsServiceRefresh {
+            serviceManager.refresh()
+            lastServiceStatusRefresh = now
+        }
+        let updateDisplay = now.timeIntervalSince(lastDisplayRefresh) >= preferences.monitoringInterval
         if serviceManager.status == .enabled {
             do {
                 // Every active session renews its independent lease every two seconds.
@@ -670,6 +693,8 @@ import FanlineHardware
                 return
             } catch {
                 guard !sleeping, !shuttingDown, !Task.isCancelled else { return }
+                serviceManager.refresh()
+                lastServiceStatusRefresh = Date()
                 helperConnected = false
                 needsLocalTelemetry = true
                 controlConnectionError = L10n.tr("Control service unavailable. %@", L10n.tr(error.localizedDescription))
@@ -849,6 +874,11 @@ import FanlineHardware
         polling = nil
         servicePolling?.cancel()
         servicePolling = nil
+        let center = NSWorkspace.shared.notificationCenter
+        if let sleepObserver { center.removeObserver(sleepObserver) }
+        if let wakeObserver { center.removeObserver(wakeObserver) }
+        sleepObserver = nil
+        wakeObserver = nil
         persist()
         if activeProfile != nil || overrideRPM != nil || isPreparingControl || isRecoveringControl {
             _ = await restoreAutomatic(showError: false, keepsIntent: true)
